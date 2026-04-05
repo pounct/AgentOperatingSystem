@@ -1,6 +1,8 @@
 /**
  * GET /api/gateway/providers/status
- * Returns provider health, scoring, and fallback chain
+ *
+ * Returns provider health, scoring, and fallback chain.
+ * Uses provider adapter layer for all state.
  */
 
 import { NextResponse } from "next/server";
@@ -8,7 +10,7 @@ import {
   providerEndpoints,
   AVAILABLE_MODELS,
   findBestProvider,
-} from "../../lib/models";
+} from "@/lib/providers";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +35,7 @@ export async function GET() {
       total_models: Object.keys(AVAILABLE_MODELS).length,
     });
   } catch (error) {
+    console.error("[PROVIDERS ROUTE ERROR]", error);
     return NextResponse.json(
       { error: "Failed to fetch provider status" },
       { status: 500 }

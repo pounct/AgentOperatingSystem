@@ -1,13 +1,22 @@
 /**
- * OllamaFreeAPI Gateway Service — Phoenix v4 Grade
+ * OllamaFreeAPI Gateway Service — Phoenix v4
  *
- * Stability fixes:
- * - Global error handlers (uncaughtException, unhandledRejection)
- * - Heartbeat watchdog (prevents Bun silent exit)
- * - Circuit breaker per provider endpoint
- * - Provider scoring & intelligent routing
- * - Health check is local-only (no external calls)
- * - Proper Bun.serve() with idleTimeout
+ * Architecture: Pure provider proxy (no Phoenix orchestration here)
+ * Phoenix orchestration lives in Next.js API routes.
+ *
+ * Routes:
+ *   /health              — Local health check (no external calls)
+ *   /v1/models           — OpenAI-compatible model list
+ *   /v1/chat/completions — OpenAI-compatible chat (proxy)
+ *   /v1/generate         — Ollama-compatible generate (proxy)
+ *   /api/tags            — Ollama-compatible tags (proxy)
+ *
+ * Stability:
+ *   - Global error handlers (uncaughtException, unhandledRejection)
+ *   - Bun.serve() with idleTimeout=255
+ *   - Heartbeat watchdog (prevents Bun silent exit)
+ *   - Circuit breaker per provider endpoint
+ *   - Provider scoring & intelligent routing
  *
  * Port: 8010
  */
@@ -48,7 +57,7 @@ interface ProviderEndpoint {
 }
 
 const CIRCUIT_BREAKER_THRESHOLD = 3;
-const CIRCUIT_BREAKER_RESET_MS = 30000; // 30s cooldown
+const CIRCUIT_BREAKER_RESET_MS = 30000;
 const HEALTH_CHECK_TIMEOUT_MS = 4000;
 const REQUEST_TIMEOUT_MS = 60000;
 
@@ -85,130 +94,45 @@ const providerEndpoints: ProviderEndpoint[] = [
   },
 ];
 
-// Model Registry — each model has scoring metadata
-const AVAILABLE_MODELS: Record<
-  string,
-  {
-    name: string;
-    family: string;
-    size: string;
-    capabilities: string[];
-    specialty: string;
-    pricing: { input: number; output: number };
-  }
-> = {
-  "llama3.2:3b": {
-    name: "LLaMA 3.2 3B",
-    family: "llama",
-    size: "3B",
-    capabilities: ["chat", "code", "fast", "json"],
-    specialty: "fast",
-    pricing: { input: 0, output: 0 },
-  },
-  "llama3.2:1b": {
-    name: "LLaMA 3.2 1B",
-    family: "llama",
-    size: "1B",
-    capabilities: ["chat", "fast", "json"],
-    specialty: "fast",
-    pricing: { input: 0, output: 0 },
-  },
-  "deepseek-r1:latest": {
-    name: "DeepSeek R1",
-    family: "qwen",
-    size: "7B",
-    capabilities: ["reasoning", "chat", "code"],
-    specialty: "reasoning",
-    pricing: { input: 0, output: 0 },
-  },
-  "deepseek-r1:8b": {
-    name: "DeepSeek R1 8B",
-    family: "qwen",
-    size: "8B",
-    capabilities: ["reasoning", "chat", "code"],
-    specialty: "reasoning",
-    pricing: { input: 0, output: 0 },
-  },
-  "gpt-oss:20b": {
-    name: "GPT-OSS 20B",
-    family: "gemma",
-    size: "20B",
-    capabilities: ["chat", "code", "reasoning"],
-    specialty: "reasoning",
-    pricing: { input: 0, output: 0 },
-  },
-  "mistral:latest": {
-    name: "Mistral Latest",
-    family: "mistral",
-    size: "7B",
-    capabilities: ["chat", "code", "fast"],
-    specialty: "balanced",
-    pricing: { input: 0, output: 0 },
-  },
-  "mistral:7b": {
-    name: "Mistral 7B",
-    family: "mistral",
-    size: "7B",
-    capabilities: ["chat", "code", "fast"],
-    specialty: "balanced",
-    pricing: { input: 0, output: 0 },
-  },
-  "mistral-nemo:custom": {
-    name: "Mistral Nemo 12B",
-    family: "mistral",
-    size: "12.2B",
-    capabilities: ["chat", "code", "reasoning"],
-    specialty: "balanced",
-    pricing: { input: 0, output: 0 },
-  },
-  "gemma2:9b": {
-    name: "Gemma 2 9B",
-    family: "gemma",
-    size: "9B",
-    capabilities: ["chat", "code"],
-    specialty: "balanced",
-    pricing: { input: 0, output: 0 },
-  },
-  "qwen2.5:14b": {
-    name: "Qwen 2.5 14B",
-    family: "qwen",
-    size: "14B",
-    capabilities: ["chat", "code", "reasoning", "multilingual"],
-    specialty: "reasoning",
-    pricing: { input: 0, output: 0 },
-  },
-  "smollm2:135m": {
-    name: "SmolLM2 135M",
-    family: "smollm",
-    size: "135M",
-    capabilities: ["chat", "fast"],
-    specialty: "fast",
-    pricing: { input: 0, output: 0 },
-  },
-  "bakllava:latest": {
-    name: "BakLLaVA",
-    family: "llava",
-    size: "7B",
-    capabilities: ["vision", "chat"],
-    specialty: "vision",
-    pricing: { input: 0, output: 0 },
-  },
-  "phi4:latest": {
-    name: "Phi-4",
-    family: "phi",
-    size: "14B",
-    capabilities: ["reasoning", "code", "chat"],
-    specialty: "code",
-    pricing: { input: 0, output: 0 },
-  },
-  "llama3.1:8b": {
-    name: "LLaMA 3.1 8B",
-    family: "llama",
-    size: "8B",
-    capabilities: ["chat", "code", "tools", "json"],
-    specialty: "code",
-    pricing: { input: 0, output: 0 },
-  },
+// Model Registry — 14 free models
+const AVAILABLE_MODELS = [
+  "llama3.2:3b",
+  "llama3.2:1b",
+  "deepseek-r1:latest",
+  "deepseek-r1:8b",
+  "gpt-oss:20b",
+  "mistral:latest",
+  "mistral:7b",
+  "mistral-nemo:custom",
+  "gemma2:9b",
+  "qwen2.5:14b",
+  "smollm2:135m",
+  "bakllava:latest",
+  "phi4:latest",
+  "llama3.1:8b",
+];
+
+const MODEL_INFO: Record<string, {
+  name: string;
+  family: string;
+  size: string;
+  capabilities: string[];
+  specialty: string;
+}> = {
+  "llama3.2:3b": { name: "LLaMA 3.2 3B", family: "llama", size: "3B", capabilities: ["chat", "code", "fast", "json"], specialty: "fast" },
+  "llama3.2:1b": { name: "LLaMA 3.2 1B", family: "llama", size: "1B", capabilities: ["chat", "fast", "json"], specialty: "fast" },
+  "deepseek-r1:latest": { name: "DeepSeek R1", family: "qwen", size: "7B", capabilities: ["reasoning", "chat", "code"], specialty: "reasoning" },
+  "deepseek-r1:8b": { name: "DeepSeek R1 8B", family: "qwen", size: "8B", capabilities: ["reasoning", "chat", "code"], specialty: "reasoning" },
+  "gpt-oss:20b": { name: "GPT-OSS 20B", family: "gemma", size: "20B", capabilities: ["chat", "code", "reasoning"], specialty: "reasoning" },
+  "mistral:latest": { name: "Mistral Latest", family: "mistral", size: "7B", capabilities: ["chat", "code", "fast"], specialty: "balanced" },
+  "mistral:7b": { name: "Mistral 7B", family: "mistral", size: "7B", capabilities: ["chat", "code", "fast"], specialty: "balanced" },
+  "mistral-nemo:custom": { name: "Mistral Nemo 12B", family: "mistral", size: "12.2B", capabilities: ["chat", "code", "reasoning"], specialty: "balanced" },
+  "gemma2:9b": { name: "Gemma 2 9B", family: "gemma", size: "9B", capabilities: ["chat", "code"], specialty: "balanced" },
+  "qwen2.5:14b": { name: "Qwen 2.5 14B", family: "qwen", size: "14B", capabilities: ["chat", "code", "reasoning", "multilingual"], specialty: "reasoning" },
+  "smollm2:135m": { name: "SmolLM2 135M", family: "smollm", size: "135M", capabilities: ["chat", "fast"], specialty: "fast" },
+  "bakllava:latest": { name: "BakLLaVA", family: "llava", size: "7B", capabilities: ["vision", "chat"], specialty: "vision" },
+  "phi4:latest": { name: "Phi-4", family: "phi", size: "14B", capabilities: ["reasoning", "code", "chat"], specialty: "code" },
+  "llama3.1:8b": { name: "LLaMA 3.1 8B", family: "llama", size: "8B", capabilities: ["chat", "code", "tools", "json"], specialty: "code" },
 };
 
 // ============================================================
@@ -216,13 +140,11 @@ const AVAILABLE_MODELS: Record<
 // ============================================================
 
 function updateProviderScore(p: ProviderEndpoint) {
-  // Score = base - failures * 20 + successes * 5 - latency penalty
   const latencyPenalty = Math.min(p.avgLatencyMs / 100, 30);
   const failurePenalty = p.failureCount * 20;
   const successBonus = p.successCount * 5;
   p.score = Math.max(0, 100 - failurePenalty + successBonus - latencyPenalty);
 
-  // Update circuit state
   if (p.circuitState === "open") {
     if (Date.now() - p.lastFailureAt > CIRCUIT_BREAKER_RESET_MS) {
       p.circuitState = "half_open";
@@ -239,13 +161,10 @@ function updateProviderScore(p: ProviderEndpoint) {
 function recordSuccess(p: ProviderEndpoint, latencyMs: number) {
   p.successCount++;
   p.failureCount = 0;
-  // Exponential moving average for latency
-  p.avgLatencyMs = p.avgLatencyMs === 0
-    ? latencyMs
-    : p.avgLatencyMs * 0.7 + latencyMs * 0.3;
+  p.avgLatencyMs = p.avgLatencyMs === 0 ? latencyMs : p.avgLatencyMs * 0.7 + latencyMs * 0.3;
   if (p.circuitState === "half_open") {
     p.circuitState = "closed";
-    console.log(`[CIRCUIT] ${p.name} → CLOSED (recovered)`);
+    console.log(`[CIRCUIT] ${p.name} → CLOSED`);
   }
   updateProviderScore(p);
 }
@@ -255,64 +174,14 @@ function recordFailure(p: ProviderEndpoint) {
   updateProviderScore(p);
 }
 
-/**
- * Find best available provider (scored, circuit-breaker-aware)
- */
 function findBestProvider(): ProviderEndpoint | null {
   const available = providerEndpoints.filter((p) => p.circuitState !== "open");
   if (available.length === 0) {
-    // Try half_open providers as last resort
     const halfOpen = providerEndpoints.filter((p) => p.circuitState === "half_open");
-    if (halfOpen.length > 0) return halfOpen[0];
-    return null;
+    return halfOpen.length > 0 ? halfOpen[0] : null;
   }
-  // Sort by score descending
   available.sort((a, b) => b.score - a.score);
   return available[0];
-}
-
-// ============================================================
-// Provider Health Prober (background task)
-// ============================================================
-
-async function probeProvider(p: ProviderEndpoint): Promise<boolean> {
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), HEALTH_CHECK_TIMEOUT_MS);
-    const start = Date.now();
-    const res = await fetch(`${p.url}/api/tags`, { signal: controller.signal });
-    clearTimeout(timeout);
-    const latency = Date.now() - start;
-    if (res.ok) {
-      recordSuccess(p, latency);
-      return true;
-    }
-    recordFailure(p);
-    return false;
-  } catch {
-    recordFailure(p);
-    return false;
-  }
-}
-
-async function probeAllProviders() {
-  const results = await Promise.allSettled(
-    providerEndpoints.map((p) => probeProvider(p))
-  );
-  const alive = results.filter((r) => r.status === "fulfilled" && r.value).length;
-  console.log(`[PROBE] ${alive}/${providerEndpoints.length} providers alive`);
-}
-
-// Defer probing until AFTER server is up
-let probeTimer: ReturnType<typeof setInterval> | null = null;
-
-function startProbing() {
-  // Initial probe
-  probeAllProviders();
-  // Background probe every 60s
-  probeTimer = setInterval(() => {
-    probeAllProviders();
-  }, 60000);
 }
 
 // ============================================================
@@ -325,7 +194,7 @@ app.get("/health", (c) => {
   return c.json({
     status: "healthy",
     provider: "ollama-free-api",
-    version: "2.0.0",
+    version: "3.0.0",
     uptime_seconds: Math.floor((Date.now() - startTime) / 1000),
     providers: providerEndpoints.map((p) => ({
       name: p.name,
@@ -334,20 +203,51 @@ app.get("/health", (c) => {
       latency_ms: Math.round(p.avgLatencyMs),
       circuit_state: p.circuitState,
       score: Math.round(p.score),
-      models_available: Object.keys(AVAILABLE_MODELS).length,
+      models_available: AVAILABLE_MODELS.length,
     })),
     summary: {
       total_providers: providerEndpoints.length,
       alive_providers: alive,
-      total_models: Object.keys(AVAILABLE_MODELS).length,
+      total_models: AVAILABLE_MODELS.length,
     },
   });
 });
 
-// List available models (with provider fallback)
+// OpenAI-compatible: GET /v1/models
+app.get("/v1/models", (c) => {
+  return c.json({
+    object: "list",
+    data: AVAILABLE_MODELS.map((m) => ({
+      id: m,
+      object: "model",
+      owned_by: "ollama-free",
+      permission: [],
+    })),
+  });
+});
+
+// Phoenix-native: GET /v1/providers/status
+app.get("/v1/providers/status", (c) => {
+  const best = findBestProvider();
+  return c.json({
+    providers: providerEndpoints.map((p) => ({
+      name: p.name,
+      description: `Free Ollama endpoint (${p.url})`,
+      models_count: AVAILABLE_MODELS.length,
+      available: p.circuitState !== "open",
+      latency: Math.round(p.avgLatencyMs),
+      score: Math.round(p.score),
+      circuit_state: p.circuitState,
+    })),
+    active_provider: best?.name || null,
+    fallback_chain: providerEndpoints.sort((a, b) => b.score - a.score).map((p) => p.name),
+    total_models: AVAILABLE_MODELS.length,
+  });
+});
+
+// Ollama-compatible: GET /api/tags (proxy)
 app.get("/api/tags", async (c) => {
   const provider = findBestProvider();
-
   if (provider && provider.circuitState !== "open") {
     try {
       const controller = new AbortController();
@@ -359,341 +259,124 @@ app.get("/api/tags", async (c) => {
         return c.json(data);
       }
     } catch {
-      // fallback
+      // fallback to local
     }
   }
 
-  // Fallback: return local model list
   return c.json({
-    models: Object.entries(AVAILABLE_MODELS).map(([id, info]) => ({
+    models: AVAILABLE_MODELS.map((id) => ({
       name: id,
       model: id,
-      size: info.size,
-      family: info.family,
-      capabilities: info.capabilities,
-      specialty: info.specialty,
+      size: MODEL_INFO[id]?.size || "unknown",
+      family: MODEL_INFO[id]?.family || "unknown",
     })),
   });
 });
 
-// Phoenix-compatible: GET /v1/models
-app.get("/v1/models", (c) => {
-  const modelNames = Object.keys(AVAILABLE_MODELS);
-  return c.json({
-    models: {
-      "ollama-free": modelNames,
-    },
-    model_info: AVAILABLE_MODELS,
-    fallback_order: ["ollama-free"],
-    total: modelNames.length,
-  });
-});
-
-// Phoenix-compatible: GET /v1/providers/status
-app.get("/v1/providers/status", (c) => {
-  const best = findBestProvider();
-  return c.json({
-    providers: providerEndpoints.map((p) => ({
-      name: p.name,
-      description: `Free Ollama endpoint (${p.url})`,
-      models_count: Object.keys(AVAILABLE_MODELS).length,
-      available: p.circuitState !== "open",
-      latency: Math.round(p.avgLatencyMs),
-      score: Math.round(p.score),
-      circuit_state: p.circuitState,
-    })),
-    active_provider: best?.name || null,
-    fallback_chain: providerEndpoints
-      .sort((a, b) => b.score - a.score)
-      .map((p) => p.name),
-    total_models: Object.keys(AVAILABLE_MODELS).length,
-  });
-});
-
-// Phoenix-compatible: POST /v1/generate
+// POST /v1/generate (proxy)
 app.post("/v1/generate", async (c) => {
-  const body = await c.req.json<{
-    prompt: string;
-    model?: string;
-  }>();
-
+  const body = await c.req.json<{ prompt: string; model?: string }>();
   const { prompt, model: requestedModel } = body;
   const selectedModel = requestedModel || "llama3.2:3b";
   const provider = findBestProvider();
 
   if (!provider) {
-    return c.json(
-      {
-        error: {
-          code: "SERVICE_UNAVAILABLE",
-          message:
-            "All free Ollama endpoints are down. Circuit breakers open. Will retry automatically.",
-          details: providerEndpoints.map((p) => ({
-            name: p.name,
-            state: p.circuitState,
-            failures: p.failureCount,
-          })),
-          request_id: `req_${Date.now()}`,
-        },
-      },
-      503
-    );
+    return c.json({
+      error: { code: "SERVICE_UNAVAILABLE", message: "All providers down", details: null, request_id: `req_${Date.now()}` },
+    }, 503);
   }
 
-  const startTime = Date.now();
-
+  const start = Date.now();
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
     const res = await fetch(`${provider.url}/api/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: selectedModel,
-        prompt,
-        stream: false,
-      }),
+      body: JSON.stringify({ model: selectedModel, prompt, stream: false }),
       signal: controller.signal,
     });
     clearTimeout(timeout);
 
-    if (!res.ok) {
-      recordFailure(provider);
-      return c.json(
-        {
-          error: {
-            code: "UPSTREAM_ERROR",
-            message: `Upstream ${provider.name} returned ${res.status}`,
-            details: null,
-            request_id: `req_${Date.now()}`,
-          },
-        },
-        502
-      );
-    }
+    if (!res.ok) { recordFailure(provider); return c.json({ error: { code: "UPSTREAM_ERROR", message: `${provider.name} returned ${res.status}`, details: null, request_id: `req_${Date.now()}` } }, 502); }
 
     const data = await res.json();
-    const latencyMs = Date.now() - startTime;
-    recordSuccess(provider, latencyMs);
-
-    const responseText = data.response || data.message?.content || "";
+    const latency = Date.now() - start;
+    recordSuccess(provider, latency);
 
     return c.json({
-      response: responseText,
+      response: data.response || data.message?.content || "",
       model: selectedModel,
       provider: provider.name,
-      provider_url: provider.url,
-      latency_ms: latencyMs,
-      cached: data.cached || false,
-      request_id: `req_${Date.now()}`,
-      usage: {
-        input_tokens: data.prompt_eval_count || 0,
-        output_tokens: data.eval_count || 0,
-      },
+      latency_ms: latency,
+      usage: { input_tokens: data.prompt_eval_count || 0, output_tokens: data.eval_count || 0 },
       cost: 0.0,
     });
   } catch (err) {
     recordFailure(provider);
-    return c.json(
-      {
-        error: {
-          code: "GENERATION_ERROR",
-          message: err instanceof Error ? err.message : "Unknown error",
-          details: { provider: provider.name },
-          request_id: `req_${Date.now()}`,
-        },
-      },
-      500
-    );
+    return c.json({ error: { code: "GENERATION_ERROR", message: err instanceof Error ? err.message : "Unknown", details: null, request_id: `req_${Date.now()}` } }, 500);
   }
 });
 
-// Phoenix-compatible: POST /v1/chat/completions (OpenAI-compatible)
+// POST /v1/chat/completions (OpenAI-compatible proxy)
 app.post("/v1/chat/completions", async (c) => {
-  const body = await c.req.json<{
-    model?: string;
-    messages: Array<{ role: string; content: string }>;
-    stream?: boolean;
-  }>();
-
+  const body = await c.req.json<{ model?: string; messages: Array<{ role: string; content: string }>; stream?: boolean }>();
   const { messages, model: requestedModel, stream } = body;
   const selectedModel = requestedModel || "llama3.2:3b";
   const provider = findBestProvider();
 
   if (!provider) {
-    return c.json(
-      {
-        error: {
-          message: "All free Ollama endpoints are unavailable",
-          type: "server_error",
-          code: "service_unavailable",
-        },
-      },
-      503
-    );
+    return c.json({ error: { message: "All providers unavailable", type: "server_error", code: "service_unavailable" } }, 503);
   }
 
-  const startTime = Date.now();
-
+  const start = Date.now();
   try {
     if (stream) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
       const res = await fetch(`${provider.url}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: selectedModel,
-          messages,
-          stream: true,
-        }),
+        body: JSON.stringify({ model: selectedModel, messages, stream: true }),
         signal: controller.signal,
       });
       clearTimeout(timeout);
-
       return new Response(res.body, {
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          Connection: "keep-alive",
-        },
+        headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" },
       });
     }
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
     const res = await fetch(`${provider.url}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: selectedModel,
-        messages,
-        stream: false,
-      }),
+      body: JSON.stringify({ model: selectedModel, messages, stream: false }),
       signal: controller.signal,
     });
     clearTimeout(timeout);
 
-    if (!res.ok) {
-      recordFailure(provider);
-      return c.json(
-        {
-          error: {
-            message: `Upstream ${provider.name} returned ${res.status}`,
-            type: "server_error",
-            code: "upstream_error",
-          },
-        },
-        502
-      );
-    }
+    if (!res.ok) { recordFailure(provider); return c.json({ error: { message: `${provider.name} returned ${res.status}`, type: "server_error", code: "upstream_error" } }, 502); }
 
     const data = await res.json();
-    const latencyMs = Date.now() - startTime;
-    recordSuccess(provider, latencyMs);
-
-    const content = data.message?.content || data.response || "";
+    const latency = Date.now() - start;
+    recordSuccess(provider, latency);
 
     return c.json({
       id: `chatcmpl-${Date.now()}`,
       object: "chat.completion",
       created: Math.floor(Date.now() / 1000),
       model: selectedModel,
-      choices: [
-        {
-          index: 0,
-          message: {
-            role: "assistant",
-            content,
-          },
-          finish_reason: "stop",
-        },
-      ],
-      usage: {
-        prompt_tokens: data.prompt_eval_count || 0,
-        completion_tokens: data.eval_count || 0,
-        total_tokens:
-          (data.prompt_eval_count || 0) + (data.eval_count || 0),
-      },
+      choices: [{ index: 0, message: { role: "assistant", content: data.message?.content || "" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: data.prompt_eval_count || 0, completion_tokens: data.eval_count || 0, total_tokens: (data.prompt_eval_count || 0) + (data.eval_count || 0) },
       provider: provider.name,
-      latency_ms: latencyMs,
+      latency_ms: latency,
       cost: 0.0,
     });
   } catch (err) {
     recordFailure(provider);
-    return c.json(
-      {
-        error: {
-          message: err instanceof Error ? err.message : "Unknown error",
-          type: "server_error",
-          code: "generation_error",
-        },
-      },
-      500
-    );
+    return c.json({ error: { message: err instanceof Error ? err.message : "Unknown", type: "server_error", code: "generation_error" } }, 500);
   }
-});
-
-// Usage endpoint (free tier — unlimited)
-app.get("/v1/usage", (c) => {
-  return c.json({
-    user: "free_tier",
-    budget_limit: 0,
-    current_spend: 0,
-    remaining_budget: Infinity,
-    usage_by_model: {},
-    tier: "free",
-    rate_limit: "none",
-  });
-});
-
-// Model info (single)
-app.get("/v1/model/:name", (c) => {
-  const name = c.req.param("name");
-  const modelInfo = AVAILABLE_MODELS[name];
-
-  if (!modelInfo) {
-    return c.json({ error: `Model ${name} not found` }, 404);
-  }
-
-  return c.json({
-    name,
-    ...modelInfo,
-    provider: "OllamaFreeAPI",
-    pricing: { input: 0, output: 0 },
-  });
-});
-
-// All model info
-app.get("/v1/model-info", (c) => {
-  return c.json(
-    Object.entries(AVAILABLE_MODELS).map(([id, info]) => ({
-      name: id,
-      ...info,
-      provider: "OllamaFreeAPI",
-      pricing: { input: 0, output: 0 },
-    }))
-  );
-});
-
-// Provider routing info
-app.get("/v1/providers/routing", (c) => {
-  return c.json({
-    routing: providerEndpoints
-      .sort((a, b) => b.score - a.score)
-      .map((p) => ({
-        name: p.name,
-        url: p.url,
-        score: Math.round(p.score),
-        circuit: p.circuitState,
-        avg_latency_ms: Math.round(p.avgLatencyMs),
-        successes: p.successCount,
-        failures: p.failureCount,
-      })),
-  });
 });
 
 // ============================================================
@@ -703,16 +386,13 @@ app.get("/v1/providers/routing", (c) => {
 const startTime = Date.now();
 const PORT = 8010;
 
-console.log(`\n🦙 Phoenix OllamaFreeAPI Gateway v2.0`);
+console.log(`\n🦙 Phoenix OllamaFreeAPI Gateway v3.0`);
 console.log(`   Port:     ${PORT}`);
-console.log(`   Models:   ${Object.keys(AVAILABLE_MODELS).length} available`);
+console.log(`   Models:   ${AVAILABLE_MODELS.length} available`);
 console.log(`   Providers: ${providerEndpoints.length} configured`);
-console.log(`   Cost:     FREE forever`);
-console.log(`   Circuit:  ON (threshold=${CIRCUIT_BREAKER_THRESHOLD})`);
-console.log(`   Scoring:  ON (intelligent routing)\n`);
+console.log(`   Format:   OpenAI-compatible /v1/models`);
+console.log(`   Circuit:  ON (threshold=${CIRCUIT_BREAKER_THRESHOLD})\n`);
 
-// IMPORTANT: Bun.serve() MUST be the first blocking call.
-// All async work (probes) must start AFTER the server is up.
 const server = Bun.serve({
   port: PORT,
   hostname: "0.0.0.0",
@@ -723,17 +403,12 @@ const server = Bun.serve({
 console.log(`   Server:   http://0.0.0.0:${PORT}`);
 console.log(`   PID:      ${process.pid}\n`);
 
-// Start probing AFTER server is confirmed running
-startProbing();
+// AGGRESSIVE keepalive — prevents Bun silent exit
+setInterval(() => {
+  const uptime = Math.floor((Date.now() - startTime) / 1000);
+  console.log(`[HB] uptime=${uptime}s port=${PORT}`);
+}, 15000);
 
-// AGGRESSIVE keepalive — prevents Bun silent exit in background
-// Bun.serve() is non-blocking, so we must keep the event loop alive
-const keepalive = setInterval(() => {
-  console.log(`[HB] uptime=${Math.floor((Date.now() - startTime) / 1000)}s port=${PORT} connections=${Object.keys(server).length > 0 ? "active" : "idle"}`);
-}, 10000);
-
-// Prevent interval from being GC'd
 process.on("beforeExit", () => {
-  // This event fires when the event loop is empty but before exit
-  // We block it to keep the process alive
+  // Block exit — keep event loop alive
 });

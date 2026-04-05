@@ -7,10 +7,17 @@
  * Flow:
  *   API Response → Normalizer → View Model → UI
  *
- * Never trust raw API data. Always normalize.
+ * Architecture:
+ *   Gateway → Provider Adapter → Normalizer → Phoenix UI
  */
 
-import type { HealthResponse, ProvidersStatusResponse, ModelsResponse, UsageResponse } from "./phoenix-api";
+import type {
+  HealthResponse,
+  ProvidersStatusResponse,
+  ModelsResponse,
+  UsageResponse,
+  ProviderHealthDTO,
+} from "./phoenix-api";
 
 // ============ View Models (Safe, Normalized) ============
 
@@ -39,6 +46,10 @@ export interface ProvidersViewModel {
 export interface ModelViewModel {
   name: string;
   provider: string;
+  capabilities: string[];
+  specialty: string;
+  size: string;
+  isFree: boolean;
 }
 
 export interface ModelsViewModel {
@@ -78,15 +89,8 @@ export function normalizeHealth(data: HealthResponse | null | undefined): Health
   if (!data) return defaultResult;
 
   const providers: ProviderHealthViewModel[] = (data.providers || []).map((p) => {
-    // Handle both string and object formats
     if (typeof p === "string") {
-      return {
-        name: p,
-        available: true,
-        latency: 0,
-        modelsCount: 0,
-        description: "",
-      };
+      return { name: p, available: true, latency: 0, modelsCount: 0, description: "" };
     }
     return {
       name: p.name || "unknown",
@@ -136,6 +140,9 @@ export function normalizeProviders(data: ProvidersStatusResponse | null | undefi
 
 /**
  * Normalize models response
+ *
+ * CRITICAL: This is where Gateway → Phoenix data flow is validated.
+ * If this returns empty, Models.tsx shows "No models found".
  */
 export function normalizeModels(data: ModelsResponse | null | undefined): ModelsViewModel {
   const defaultResult: ModelsViewModel = {
@@ -149,12 +156,8 @@ export function normalizeModels(data: ModelsResponse | null | undefined): Models
   const models = data.models || {};
   const providers = Object.keys(models);
 
-  // Safely count total models
   const totalModels = Object.values(models).reduce((acc: number, modelList) => {
-    if (Array.isArray(modelList)) {
-      return acc + modelList.length;
-    }
-    return acc;
+    return acc + (Array.isArray(modelList) ? modelList.length : 0);
   }, 0);
 
   return {
@@ -204,47 +207,24 @@ export function normalizeUsage(data: UsageResponse | null | undefined): UsageVie
 
 // ============ Safe Access Helpers ============
 
-/**
- * Safely get array length
- */
 export function safeLength<T>(arr: T[] | undefined | null): number {
   return Array.isArray(arr) ? arr.length : 0;
 }
 
-/**
- * Safely get object values
- */
 export function safeValues<T>(obj: Record<string, T> | undefined | null): T[] {
   return obj ? Object.values(obj) : [];
 }
 
-/**
- * Safely get object keys
- */
 export function safeKeys<T>(obj: Record<string, T> | undefined | null): string[] {
   return obj ? Object.keys(obj) : [];
 }
 
-/**
- * Safely get a record/object - never returns undefined
- * Use this for any object that might be undefined from API
- */
 export function safeRecord<T>(value: unknown): Record<string, T> {
   if (!value) return {};
   if (typeof value !== "object") return {};
   return value as Record<string, T>;
 }
 
-/**
- * Safely get array - never returns undefined
- */
 export function safeArray<T>(value: T[] | undefined | null): T[] {
   return Array.isArray(value) ? value : [];
-}
-
-/**
- * Safely reduce array
- */
-export function safeReduce<T, R>(arr: T[] | undefined | null, fn: (acc: R, item: T) => R, initial: R): R {
-  return Array.isArray(arr) ? arr.reduce(fn, initial) : initial;
 }

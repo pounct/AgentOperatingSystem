@@ -1,6 +1,8 @@
 /**
  * POST /api/gateway/generate
- * Proxies generate requests to the best available OllamaFreeAPI provider
+ *
+ * Proxies generate requests to the best available provider.
+ * Uses provider adapter for routing logic.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -10,7 +12,7 @@ import {
   recordFailure,
   providerEndpoints,
   REQUEST_TIMEOUT_MS,
-} from "../lib/models";
+} from "@/lib/providers";
 
 export const dynamic = "force-dynamic";
 
@@ -30,8 +32,7 @@ export async function POST(request: NextRequest) {
         {
           error: {
             code: "SERVICE_UNAVAILABLE",
-            message:
-              "All free Ollama endpoints are down. Circuit breakers open. Will retry automatically.",
+            message: "All providers are down. Circuit breakers open.",
             details: providerEndpoints.map((p) => ({
               name: p.name,
               state: p.circuitState,
@@ -48,19 +49,12 @@ export async function POST(request: NextRequest) {
 
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(
-        () => controller.abort(),
-        REQUEST_TIMEOUT_MS
-      );
+      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
       const res = await fetch(`${provider.url}/api/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: selectedModel,
-          prompt,
-          stream: false,
-        }),
+        body: JSON.stringify({ model: selectedModel, prompt, stream: false }),
         signal: controller.signal,
       });
       clearTimeout(timeout);
@@ -106,8 +100,7 @@ export async function POST(request: NextRequest) {
         {
           error: {
             code: "GENERATION_ERROR",
-            message:
-              err instanceof Error ? err.message : "Unknown error",
+            message: err instanceof Error ? err.message : "Unknown error",
             details: { provider: provider.name },
             request_id: `req_${Date.now()}`,
           },
@@ -117,14 +110,7 @@ export async function POST(request: NextRequest) {
     }
   } catch (err) {
     return NextResponse.json(
-      {
-        error: {
-          code: "BAD_REQUEST",
-          message: "Invalid request body",
-          details: null,
-          request_id: `req_${Date.now()}`,
-        },
-      },
+      { error: { code: "BAD_REQUEST", message: "Invalid request body", details: null, request_id: `req_${Date.now()}` } },
       { status: 400 }
     );
   }

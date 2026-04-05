@@ -1,10 +1,16 @@
 /**
  * GET /api/gateway/health
- * Local-only health check — no external calls, returns in-memory state
+ *
+ * Local-only health check — no external calls.
+ * Returns in-memory state from provider adapter.
  */
 
 import { NextResponse } from "next/server";
-import { providerEndpoints, AVAILABLE_MODELS, gatewayStartTime } from "../lib/models";
+import {
+  providerEndpoints,
+  AVAILABLE_MODELS,
+  gatewayStartTime,
+} from "@/lib/providers";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +22,8 @@ export async function GET() {
 
     return NextResponse.json({
       status: "healthy",
-      provider: "ollama-free-api",
-      version: "2.0.0",
+      provider: "phoenix-gateway",
+      version: "3.0.0",
       uptime_seconds: Math.floor((Date.now() - gatewayStartTime) / 1000),
       providers: providerEndpoints.map((p) => ({
         name: p.name,
@@ -35,6 +41,7 @@ export async function GET() {
       },
     });
   } catch (error) {
+    console.error("[HEALTH ROUTE ERROR]", error);
     return NextResponse.json(
       { error: "Health check failed" },
       { status: 500 }

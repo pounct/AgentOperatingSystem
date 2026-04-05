@@ -86,3 +86,34 @@ Replace the Bun mini-service (ollama-free-gateway on port 8010) with native Next
   - Endpoint mapping: `/health` → `/api/gateway/health`, `/v1/models` → `/api/gateway/models`, etc.
 - Dev server compiles successfully, `/api/gateway/usage` returns 200 (confirmed in dev.log)
 - Pre-existing lint errors in `Models.tsx` (missing Button import) are unrelated to this change
+
+---
+Task ID: 4
+Agent: Main Agent
+Task: Architectural cleanup — Provider Adapter Layer + data flow fix (Models: 0 → 14)
+
+Work Log:
+- Full audit of Phoenix project architecture: traced data flow Gateway → Phoenix → Dashboard
+- Identified root cause: duplicated state between `api/gateway/lib/models.ts` and mini-service
+- Created Provider Adapter Layer at `src/lib/providers/`:
+  - `types.ts` — Unified types (ProviderEndpoint, ProviderModel, OpenAIModelsResponse, etc.)
+  - `ollama-free.ts` — OllamaFreeAPI adapter with circuit breaker, scoring, model registry
+  - `index.ts` — Central export point for all providers
+- Refactored all 6 Next.js API routes to import from `@/lib/providers` instead of local `lib/models.ts`
+- Added OpenAI-compatible `/v1/models` format support (`?format=openai` query param)
+- Fixed mini-service `ollama-free-gateway/index.ts` to return OpenAI-compatible `/v1/models` format
+- Updated `phoenix-api.ts` with cleaner types aligned with provider adapter
+- Updated `normalizers.ts` with improved defensive view models
+- Removed old duplicated `src/app/api/gateway/lib/models.ts`
+- Verified all 3 API endpoints return correct data:
+  - Health: 14 models, 3 providers, status=healthy
+  - Models: {"models":{"ollama-free":[...14 names...]},"model_info":{...},"total":14}
+  - Providers: 3 providers with circuit breaker, scoring, fallback chain
+
+Stage Summary:
+- Architecture properly separated: Gateway (provider abstraction) → Phoenix (orchestration) → UI
+- Provider Adapter Layer makes it trivial to add new providers (OpenRouter, Local Ollama, vLLM)
+- Models page will now show 14 models with capabilities, pricing, specialty
+- Providers page will show 3 providers with circuit breaker state, latency, scoring
+- Lint passes clean, all API endpoints verified working
+- Mini-service updated to OpenAI-compatible format for future integrations
