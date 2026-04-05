@@ -2,15 +2,14 @@
  * POST /api/gateway/generate
  *
  * Proxies generate requests with automatic retry across providers.
- * Uses provider adapter for routing logic + fallback chain.
- * v2: Smart routing, retry with fallback, per-provider timeout.
+ * v3: Smart routing, retry with exponential backoff, dynamic scoring.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import {
-  providerEndpoints,
+  getProviders,
   AVAILABLE_MODELS,
-  recordRequest,
+  ensureProvidersProbed,
   withRetry,
   smartRoute,
 } from "@/lib/providers";
@@ -19,6 +18,9 @@ import type { ProviderEndpoint } from "@/lib/providers";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
+  // Fire-and-forget: ensure providers are probed in background
+  ensureProvidersProbed();
+
   try {
     const body = await request.json();
     const { prompt, model: requestedModel, auto_route } = body as {
@@ -52,7 +54,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Execute with retry across fallback chain
+    // Execute with retry across fallback chain (withRetry handles recordRequest)
     const result = await withRetry(
       async (provider: ProviderEndpoint) => {
         const timeoutMs = provider.timeoutMs || 60000;
@@ -76,7 +78,6 @@ export async function POST(request: NextRequest) {
     );
 
     if (!result.success || !result.data) {
-      recordRequest(false, result.latencyMs);
       return NextResponse.json(
         {
           error: {
@@ -85,10 +86,11 @@ export async function POST(request: NextRequest) {
             details: {
               attempts: result.attempts,
               errors: result.errors,
-              providers: providerEndpoints.map((p) => ({
+              providers: getProviders().map((p) => ({
                 name: p.name,
                 state: p.circuitState,
                 failures: p.failureCount,
+                score: Math.round(p.score),
               })),
             },
             request_id: `req_${Date.now()}`,
@@ -98,9 +100,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    recordRequest(true, result.latencyMs);
     const data = result.data;
-
     return NextResponse.json({
       response: data.response || data.message?.content || "",
       model: selectedModel,
@@ -118,7 +118,6 @@ export async function POST(request: NextRequest) {
       cost: 0.0,
     });
   } catch (err) {
-    recordRequest(false, 0);
     return NextResponse.json(
       { error: { code: "BAD_REQUEST", message: "Invalid request body", details: null, request_id: `req_${Date.now()}` } },
       { status: 400 }

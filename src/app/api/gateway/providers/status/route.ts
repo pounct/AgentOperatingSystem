@@ -1,41 +1,53 @@
 /**
  * GET /api/gateway/providers/status
  *
- * Returns provider health, scoring, fallback chain, and cache status.
- * Uses provider adapter layer for all state.
+ * Returns provider health, dynamic scoring, fallback chain, and cache status.
+ * v3: auto-probe, globalThis singleton, dynamic scoring formula.
  */
 
 import { NextResponse } from "next/server";
 import {
-  providerEndpoints,
+  getProviders,
   AVAILABLE_MODELS,
   findBestProvider,
   getHealthCacheStats,
   getRequestMetrics,
+  ensureProvidersProbed,
 } from "@/lib/providers";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  // Trigger background probing
+  ensureProvidersProbed();
+
   try {
+    const providers = getProviders();
     const best = findBestProvider();
     const cacheStats = getHealthCacheStats();
     const metrics = getRequestMetrics();
 
     return NextResponse.json({
-      providers: providerEndpoints.map((p) => ({
+      providers: providers.map((p) => ({
         name: p.name,
         description: `Free Ollama endpoint (${p.url})`,
         models_count: Object.keys(AVAILABLE_MODELS).length,
         available: p.circuitState !== "open",
         latency: Math.round(p.avgLatencyMs),
         score: Math.round(p.score),
+        score_breakdown: {
+          success_rate: p.successCount + p.failureCount > 0
+            ? ((p.successCount / (p.successCount + p.failureCount)) * 100).toFixed(1)
+            : "100.0",
+          failures: p.failureCount,
+        },
         circuit_state: p.circuitState,
         timeout_ms: p.timeoutMs || 60000,
         health_cached: cacheStats.entries.some((e) => e.providerId === p.id),
       })),
       active_provider: best?.name || null,
-      fallback_chain: providerEndpoints
+      fallback_chain: providers
+        .filter((p) => p.circuitState !== "open")
         .sort((a, b) => b.score - a.score)
         .map((p) => p.name),
       total_models: Object.keys(AVAILABLE_MODELS).length,

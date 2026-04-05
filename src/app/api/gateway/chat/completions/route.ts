@@ -2,15 +2,14 @@
  * POST /api/gateway/chat/completions
  *
  * Proxies OpenAI-compatible chat completion requests with retry.
- * Uses provider adapter for routing logic + fallback chain.
- * v2: Smart routing, retry with fallback, per-provider timeout, streaming support.
+ * v3: Smart routing, exponential backoff, dynamic scoring, streaming.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import {
-  providerEndpoints,
+  getProviders,
   AVAILABLE_MODELS,
-  recordRequest,
+  ensureProvidersProbed,
   withRetry,
   smartRoute,
 } from "@/lib/providers";
@@ -19,6 +18,9 @@ import type { ProviderEndpoint } from "@/lib/providers";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
+  // Fire-and-forget: ensure providers are probed in background
+  ensureProvidersProbed();
+
   try {
     const body = await request.json();
     const { messages, model: requestedModel, stream, auto_route } = body as {
@@ -28,7 +30,7 @@ export async function POST(request: NextRequest) {
       auto_route?: boolean;
     };
 
-    // Smart routing: auto-detect task and select optimal model
+    // Smart routing
     let selectedModel = requestedModel || "llama3.2:3b";
     let routedTask: string | null = null;
 
@@ -53,7 +55,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Streaming mode — use retry for initial connection, then stream
+    // Streaming mode
     if (stream) {
       const result = await withRetry(
         async (provider: ProviderEndpoint) => {
@@ -73,13 +75,11 @@ export async function POST(request: NextRequest) {
             throw new Error(`Upstream ${provider.name} returned ${res.status}`);
           }
 
-          // Return the raw Response object for streaming
           return res;
         }
       );
 
       if (!result.success || !result.data) {
-        recordRequest(false, result.latencyMs);
         return NextResponse.json(
           {
             error: {
@@ -92,9 +92,6 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      recordRequest(true, result.latencyMs);
-
-      // Stream the response directly
       return new NextResponse(result.data.body, {
         headers: {
           "Content-Type": "text/event-stream",
@@ -107,8 +104,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Non-streaming mode — use retry with fallback
-    const startTime = Date.now();
+    // Non-streaming mode
     const result = await withRetry(
       async (provider: ProviderEndpoint) => {
         const timeoutMs = provider.timeoutMs || 60000;
@@ -132,7 +128,6 @@ export async function POST(request: NextRequest) {
     );
 
     if (!result.success || !result.data) {
-      recordRequest(false, result.latencyMs);
       return NextResponse.json(
         {
           error: {
@@ -145,7 +140,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    recordRequest(true, result.latencyMs);
     const data = result.data;
     const content = data.message?.content || data.response || "";
 
@@ -173,7 +167,6 @@ export async function POST(request: NextRequest) {
       cost: 0.0,
     });
   } catch (err) {
-    recordRequest(false, 0);
     return NextResponse.json(
       { error: { code: "BAD_REQUEST", message: "Invalid request body", details: null, request_id: `req_${Date.now()}` } },
       { status: 400 }

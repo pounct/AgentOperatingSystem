@@ -1,22 +1,22 @@
 /**
- * Phoenix Provider Adapter — OllamaFreeAPI v2
+ * Phoenix Provider Adapter — OllamaFreeAPI v3
  *
  * Abstracts the OllamaFreeAPI provider behind a unified interface.
- * Handles: circuit breaker, scoring, health caching, model routing, retry with fallback.
+ * Handles: circuit breaker, dynamic scoring, health caching, model routing, retry with fallback.
  *
  * Architecture:
  *   Gateway = providers abstraction only
  *   Phoenix = orchestration brain
  *
- * v2 Additions:
- *   - Health cache (30s TTL) — avoids ping on every request
- *   - Model router — task-based routing to optimal model
- *   - Retry with fallback chain — automatic failover across providers
- *   - Per-provider timeout configuration
- *   - Request metrics tracking
+ * v3 Fixes (architecture review):
+ *   - BUG FIX: Metrics persistence via globalThis singleton (survives hot reload)
+ *   - BUG FIX: Health cache auto-populated on first route access (was never written)
+ *   - FIX: Dynamic provider scoring (composite formula, not static)
+ *   - FIX: Exponential backoff between retry attempts (100ms → 300ms → 900ms)
+ *   - FIX: Circuit breaker properly skips open providers in retry chain
  */
 
-import type { ProviderEndpoint, ProviderModel, TaskType } from "./types";
+import type { ProviderEndpoint, ProviderModel } from "./types";
 
 // ============================================================
 // Constants
@@ -27,53 +27,121 @@ export const CIRCUIT_BREAKER_RESET_MS = 30000;
 export const HEALTH_CHECK_TIMEOUT_MS = 4000;
 export const REQUEST_TIMEOUT_MS = 60000;
 export const HEALTH_CACHE_TTL_MS = 30000; // 30s TTL for health cache
-export const MAX_RETRY_ATTEMPTS = 3; // Max providers to try before failing
+export const MAX_RETRY_ATTEMPTS = 3;
+export const BACKOFF_BASE_MS = 100; // Exponential backoff: 100ms, 300ms, 900ms
 
 // ============================================================
-// Provider Endpoints — mutable module-level state (server-only)
+// Global State Singleton — survives Next.js hot reloads
+//
+// CRITICAL: Next.js dev mode re-evaluates modules on every change.
+// Module-level variables get RESET. globalThis persists across reloads.
 // ============================================================
 
-export const providerEndpoints: ProviderEndpoint[] = [
-  {
-    id: "vercel-free",
-    name: "Vercel Free",
-    url: "https://ollama-free-api.vercel.app",
-    circuitState: "closed",
-    failureCount: 0,
-    lastFailureAt: 0,
-    successCount: 0,
-    avgLatencyMs: 0,
-    score: 100,
-    timeoutMs: 30000, // Vercel: 30s timeout (edge, usually fast)
-  },
-  {
-    id: "fly-2",
-    name: "Fly.io #2",
-    url: "https://ollamafreeapi-2.fly.dev",
-    circuitState: "closed",
-    failureCount: 0,
-    lastFailureAt: 0,
-    successCount: 0,
-    avgLatencyMs: 0,
-    score: 90,
-    timeoutMs: 60000, // Fly.io: 60s timeout (cold starts possible)
-  },
-  {
-    id: "fly-1",
-    name: "Fly.io #1",
-    url: "https://ollamafreeapi.fly.dev",
-    circuitState: "closed",
-    failureCount: 0,
-    lastFailureAt: 0,
-    successCount: 0,
-    avgLatencyMs: 0,
-    score: 80,
-    timeoutMs: 60000, // Fly.io: 60s timeout (cold starts possible)
-  },
-];
+interface PhoenixGlobalState {
+  providerEndpoints: ProviderEndpoint[];
+  requestMetrics: {
+    totalRequests: number;
+    successfulRequests: number;
+    failedRequests: number;
+    totalLatencyMs: number;
+    lastRequestAt: number;
+  };
+  healthCache: Map<string, HealthCacheEntry>;
+  gatewayStartTime: number;
+  probeRunning: boolean;
+}
+
+function getGlobalState(): PhoenixGlobalState {
+  if (!(globalThis as Record<string, unknown>).__phoenix) {
+    (globalThis as Record<string, unknown>).__phoenix = {
+      providerEndpoints: [
+        {
+          id: "vercel-free",
+          name: "Vercel Free",
+          url: "https://ollama-free-api.vercel.app",
+          circuitState: "closed" as const,
+          failureCount: 0,
+          lastFailureAt: 0,
+          successCount: 0,
+          avgLatencyMs: 0,
+          score: 100,
+          timeoutMs: 30000,
+        },
+        {
+          id: "fly-2",
+          name: "Fly.io #2",
+          url: "https://ollamafreeapi-2.fly.dev",
+          circuitState: "closed" as const,
+          failureCount: 0,
+          lastFailureAt: 0,
+          successCount: 0,
+          avgLatencyMs: 0,
+          score: 90,
+          timeoutMs: 60000,
+        },
+        {
+          id: "fly-1",
+          name: "Fly.io #1",
+          url: "https://ollamafreeapi.fly.dev",
+          circuitState: "closed" as const,
+          failureCount: 0,
+          lastFailureAt: 0,
+          successCount: 0,
+          avgLatencyMs: 0,
+          score: 80,
+          timeoutMs: 60000,
+        },
+      ],
+      requestMetrics: {
+        totalRequests: 0,
+        successfulRequests: 0,
+        failedRequests: 0,
+        totalLatencyMs: 0,
+        lastRequestAt: 0,
+      },
+      healthCache: new Map(),
+      gatewayStartTime: Date.now(),
+      probeRunning: false,
+    };
+    console.log("[PHOENIX] Global state initialized (fresh start)");
+  }
+  return (globalThis as Record<string, PhoenixGlobalState>).__phoenix;
+}
 
 // ============================================================
-// Model Registry — 14 free models
+// Public Accessors — always read from globalThis
+// ============================================================
+
+/** Get the live provider endpoints array (globalThis-backed) */
+export function getProviders(): ProviderEndpoint[] {
+  return getGlobalState().providerEndpoints;
+}
+
+/** Backward-compatible alias */
+export const providerEndpoints = new Proxy<ProviderEndpoint[]>([] as ProviderEndpoint[], {
+  get(_, prop, receiver) {
+    const arr = getGlobalState().providerEndpoints;
+    const val = Reflect.get(arr, prop, receiver);
+    if (typeof val === "function") return val.bind(arr);
+    return val;
+  },
+  ownKeys() {
+    return Reflect.ownKeys(getGlobalState().providerEndpoints);
+  },
+  getOwnPropertyDescriptor(_, prop) {
+    return Reflect.getOwnPropertyDescriptor(getGlobalState().providerEndpoints, prop);
+  },
+  getPrototypeOf() {
+    return Array.prototype;
+  },
+});
+
+export function getGatewayStartTime(): number {
+  return getGlobalState().gatewayStartTime;
+}
+
+// ============================================================
+// Model Registry — 14 free models (immutable, no need for globalThis)
 // ============================================================
 
 export const AVAILABLE_MODELS: Record<string, ProviderModel> = {
@@ -220,13 +288,7 @@ export const AVAILABLE_MODELS: Record<string, ProviderModel> = {
 };
 
 // ============================================================
-// Gateway start time
-// ============================================================
-
-export const gatewayStartTime = Date.now();
-
-// ============================================================
-// Health Cache — avoids pinging providers on every request
+// Health Cache — lives on globalThis, survives hot reloads
 // ============================================================
 
 interface HealthCacheEntry {
@@ -236,13 +298,16 @@ interface HealthCacheEntry {
   error?: string;
 }
 
-const healthCache: Map<string, HealthCacheEntry> = new Map();
+function _healthCache(): Map<string, HealthCacheEntry> {
+  return getGlobalState().healthCache;
+}
 
 export function getHealthCacheEntry(providerId: string): HealthCacheEntry | null {
-  const cached = healthCache.get(providerId);
+  const cache = _healthCache();
+  const cached = cache.get(providerId);
   if (!cached) return null;
   if (Date.now() - cached.probedAt > HEALTH_CACHE_TTL_MS) {
-    healthCache.delete(providerId);
+    cache.delete(providerId);
     return null;
   }
   return cached;
@@ -254,14 +319,15 @@ export function setHealthCacheEntry(
   latencyMs: number,
   error?: string
 ) {
-  healthCache.set(providerId, { alive, latencyMs, probedAt: Date.now(), error });
+  _healthCache().set(providerId, { alive, latencyMs, probedAt: Date.now(), error });
 }
 
 export function getHealthCacheStats() {
+  const cache = _healthCache();
   return {
-    size: healthCache.size,
+    size: cache.size,
     ttlMs: HEALTH_CACHE_TTL_MS,
-    entries: Array.from(healthCache.entries()).map(([id, entry]) => ({
+    entries: Array.from(cache.entries()).map(([id, entry]) => ({
       providerId: id,
       alive: entry.alive,
       latencyMs: entry.latencyMs,
@@ -272,30 +338,108 @@ export function getHealthCacheStats() {
 }
 
 export function invalidateHealthCache() {
-  healthCache.clear();
+  _healthCache().clear();
+}
+
+// ============================================================
+// Request Metrics — lives on globalThis, survives hot reloads
+// ============================================================
+
+function _metrics() {
+  return getGlobalState().requestMetrics;
+}
+
+export function recordRequest(success: boolean, latencyMs: number) {
+  const m = _metrics();
+  m.totalRequests++;
+  m.lastRequestAt = Date.now();
+  if (success) {
+    m.successfulRequests++;
+  } else {
+    m.failedRequests++;
+  }
+  m.totalLatencyMs += latencyMs;
+}
+
+export function getRequestMetrics() {
+  const m = _metrics();
+  return {
+    totalRequests: m.totalRequests,
+    successfulRequests: m.successfulRequests,
+    failedRequests: m.failedRequests,
+    totalLatencyMs: m.totalLatencyMs,
+    lastRequestAt: m.lastRequestAt,
+    avgLatencyMs: m.successfulRequests > 0
+      ? Math.round(m.totalLatencyMs / m.successfulRequests)
+      : 0,
+    successRate: m.totalRequests > 0
+      ? ((m.successfulRequests / m.totalRequests) * 100).toFixed(1)
+      : "0.0",
+  };
+}
+
+// ============================================================
+// Dynamic Provider Scoring
+//
+// Formula (composite, not static):
+//   score = (success_rate * 50) + (availability * 30) + (latency_factor * 20) - (failures_penalty * 10)
+//
+// Where:
+//   success_rate = successes / (successes + failures) → 0..1
+//   availability = 1 if closed, 0.5 if half_open, 0 if open
+//   latency_factor = max(0, 1 - avgLatencyMs/10000) → fast=1, slow=0
+//   failures_penalty = recent failures count
+// ============================================================
+
+function computeDynamicScore(p: ProviderEndpoint): number {
+  const total = p.successCount + p.failureCount;
+
+  // Success rate component (0–50 points)
+  const successRate = total > 0 ? p.successCount / total : 1; // Default: 100% if no data
+  const successScore = successRate * 50;
+
+  // Availability component (0–30 points)
+  const availabilityMap: Record<string, number> = {
+    closed: 30,
+    half_open: 15,
+    open: 0,
+  };
+  const availabilityScore = availabilityMap[p.circuitState] ?? 30;
+
+  // Latency component (0–20 points) — penalize slow providers
+  const latencyFactor = Math.max(0, 1 - (p.avgLatencyMs / 10000));
+  const latencyScore = latencyFactor * 20;
+
+  // Failure penalty (up to 10 points deduction)
+  const failuresPenalty = Math.min(p.failureCount * 3, 10);
+
+  return Math.max(0, Math.min(100, Math.round(
+    successScore + availabilityScore + latencyScore - failuresPenalty
+  )));
 }
 
 // ============================================================
 // Circuit Breaker Logic
 // ============================================================
 
-function updateProviderScore(p: ProviderEndpoint) {
-  const latencyPenalty = Math.min(p.avgLatencyMs / 100, 30);
-  const failurePenalty = p.failureCount * 20;
-  const successBonus = p.successCount * 5;
-  p.score = Math.max(0, 100 - failurePenalty + successBonus - latencyPenalty);
-
+function updateCircuitBreaker(p: ProviderEndpoint) {
+  // Check if open circuit should transition to half_open
   if (p.circuitState === "open") {
     if (Date.now() - p.lastFailureAt > CIRCUIT_BREAKER_RESET_MS) {
       p.circuitState = "half_open";
+      console.log(`[CIRCUIT] ${p.name} → HALF_OPEN (cooldown elapsed)`);
     }
   }
 
+  // Open circuit if threshold reached
   if (p.failureCount >= CIRCUIT_BREAKER_THRESHOLD && p.circuitState !== "open") {
     p.circuitState = "open";
     p.lastFailureAt = Date.now();
     console.warn(`[CIRCUIT] ${p.name} → OPEN (failures: ${p.failureCount})`);
   }
+
+  // Update dynamic score
+  p.score = computeDynamicScore(p);
 }
 
 export function recordSuccess(p: ProviderEndpoint, latencyMs: number) {
@@ -309,40 +453,55 @@ export function recordSuccess(p: ProviderEndpoint, latencyMs: number) {
     p.circuitState = "closed";
     console.log(`[CIRCUIT] ${p.name} → CLOSED (recovered)`);
   }
-  updateProviderScore(p);
+  updateCircuitBreaker(p);
 }
 
 export function recordFailure(p: ProviderEndpoint) {
   p.failureCount++;
-  updateProviderScore(p);
+  updateCircuitBreaker(p);
 }
 
 /**
- * Find best available provider (scored, circuit-breaker-aware)
+ * Find best available provider (dynamically scored, circuit-breaker-aware).
+ * Skips OPEN providers. If all open, tries HALF_OPEN.
  */
 export function findBestProvider(): ProviderEndpoint | null {
-  const available = providerEndpoints.filter((p) => p.circuitState !== "open");
-  if (available.length === 0) {
-    const halfOpen = providerEndpoints.filter((p) => p.circuitState === "half_open");
-    if (halfOpen.length > 0) return halfOpen[0];
-    return null;
-  }
-  available.sort((a, b) => b.score - a.score);
-  return available[0];
+  const providers = getProviders();
+
+  // First: try closed providers, sorted by dynamic score
+  const closed = providers
+    .filter((p) => p.circuitState === "closed")
+    .sort((a, b) => b.score - a.score);
+
+  if (closed.length > 0) return closed[0];
+
+  // Fallback: try half_open providers
+  const halfOpen = providers
+    .filter((p) => p.circuitState === "half_open")
+    .sort((a, b) => b.score - a.score);
+
+  if (halfOpen.length > 0) return halfOpen[0];
+
+  return null;
 }
 
 /**
- * Get ordered fallback chain (scored, excluding open circuits)
- * Used by retry logic to iterate through providers
+ * Get ordered fallback chain (scored, excluding open circuits).
+ * Used by retry logic.
  */
 export function getFallbackChain(): ProviderEndpoint[] {
-  return providerEndpoints
+  return getProviders()
     .filter((p) => p.circuitState !== "open")
     .sort((a, b) => b.score - a.score);
 }
 
 // ============================================================
-// Provider Health Prober (with caching)
+// Provider Health Prober (with cache + auto-probe)
+//
+// BUG FIX: Previously probeProvider was only called from probeAllProviders()
+// which was never invoked from any route. Cache was always empty.
+//
+// FIX: ensureProvidersProbed() is called lazily from route handlers.
 // ============================================================
 
 export async function probeProvider(p: ProviderEndpoint): Promise<boolean> {
@@ -353,6 +512,7 @@ export async function probeProvider(p: ProviderEndpoint): Promise<boolean> {
     return cached.alive;
   }
 
+  console.log(`[PROBE] ${p.name} → cache miss, probing...`);
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), HEALTH_CHECK_TIMEOUT_MS);
@@ -382,30 +542,47 @@ export async function probeProvider(p: ProviderEndpoint): Promise<boolean> {
 
 export async function probeAllProviders() {
   const results = await Promise.allSettled(
-    providerEndpoints.map((p) => probeProvider(p))
+    getProviders().map((p) => probeProvider(p))
   );
   const alive = results.filter((r) => r.status === "fulfilled" && r.value).length;
-  console.log(`[PROBE] ${alive}/${providerEndpoints.length} providers alive`);
-  return { alive, total: providerEndpoints.length };
+  console.log(`[PROBE] ${alive}/${getProviders().length} providers alive`);
+  return { alive, total: getProviders().length };
+}
+
+/**
+ * Ensure all providers have been probed at least once.
+ * Runs in background, non-blocking. Safe to call on every request.
+ * Returns immediately if a probe is already running.
+ */
+export async function ensureProvidersProbed(): Promise<void> {
+  const state = getGlobalState();
+  if (state.probeRunning) return;
+
+  // Check if any provider lacks a cache entry
+  const needsProbe = getProviders().some(
+    (p) => getHealthCacheEntry(p.id) === null
+  );
+  if (!needsProbe) return;
+
+  state.probeRunning = true;
+  // Fire and forget — don't block the request
+  probeAllProviders().finally(() => {
+    state.probeRunning = false;
+  });
 }
 
 // ============================================================
 // Model Router — Task-based intelligent routing
 // ============================================================
 
-/**
- * Task types for intelligent model routing.
- * Routes user intent to the optimal model automatically.
- */
 export type ModelRoutingTask =
-  | "reasoning"      // Complex logic, math, analysis
-  | "code"           // Programming, debugging
-  | "vision"         // Image understanding
-  | "chat"           // General conversation
-  | "fast"           // Quick responses, simple queries
-  | "creative";      // Writing, brainstorming
+  | "reasoning"
+  | "code"
+  | "vision"
+  | "chat"
+  | "fast"
+  | "creative";
 
-// Task → specialty mapping with fallback chain
 const TASK_MODEL_MAP: Record<ModelRoutingTask, string[]> = {
   reasoning: ["deepseek-r1:latest", "gpt-oss:20b", "qwen2.5:14b", "mistral-nemo:custom", "phi4:latest"],
   code:      ["phi4:latest", "llama3.1:8b", "deepseek-r1:8b", "qwen2.5:14b", "llama3.2:3b"],
@@ -415,10 +592,6 @@ const TASK_MODEL_MAP: Record<ModelRoutingTask, string[]> = {
   creative:  ["mistral-nemo:custom", "qwen2.5:14b", "mistral:latest", "llama3.2:3b"],
 };
 
-/**
- * Select the best model for a given task type.
- * Falls back through the task-specific model list, then to a general model.
- */
 export function selectModelForTask(task: ModelRoutingTask): string {
   const candidates = TASK_MODEL_MAP[task];
   for (const modelId of candidates) {
@@ -426,32 +599,24 @@ export function selectModelForTask(task: ModelRoutingTask): string {
       return modelId;
     }
   }
-  // Ultimate fallback
   return "llama3.2:3b";
 }
 
-/**
- * Auto-detect task type from a prompt using keyword matching.
- * This enables "smart routing" where the user doesn't need to specify the model.
- */
 export function detectTaskFromPrompt(prompt: string): ModelRoutingTask {
   const lower = prompt.toLowerCase();
   const len = prompt.length;
 
-  // Vision task
+  // Vision
   if (lower.includes("image") && (lower.includes("describe") || lower.includes("what") || lower.includes("analyze"))) {
     return "vision";
   }
-  if (lower.includes("voir") || lower.includes("image")) {
-    return "vision";
-  }
 
-  // Code task
+  // Code
   if (/\b(code|function|class|debug|bug|error|compile|typescript|javascript|python|rust|api|endpoint|sql|html|css|algorithm|data structure)\b/i.test(prompt)) {
     return "code";
   }
 
-  // Reasoning task
+  // Reasoning
   if (/\b(explain|why|how does|analyze|compare|evaluate|prove|derive|calculate|math|logic|reason|think|step by step)\b/i.test(prompt)) {
     return "reasoning";
   }
@@ -459,7 +624,7 @@ export function detectTaskFromPrompt(prompt: string): ModelRoutingTask {
     return "reasoning";
   }
 
-  // Creative task
+  // Creative
   if (/\b(write|story|poem|creative|imagine|brainstorm|draft|essay|article|blog|narrative)\b/i.test(prompt)) {
     return "creative";
   }
@@ -467,19 +632,14 @@ export function detectTaskFromPrompt(prompt: string): ModelRoutingTask {
     return "creative";
   }
 
-  // Fast task — short prompts
+  // Fast — short prompts
   if (len < 30) {
     return "fast";
   }
 
-  // Default: chat
   return "chat";
 }
 
-/**
- * Smart route: detect task from prompt and select optimal model.
- * This is the main entry point for intelligent routing.
- */
 export function smartRoute(prompt: string): { model: string; task: ModelRoutingTask; confidence: string } {
   const task = detectTaskFromPrompt(prompt);
   const model = selectModelForTask(task);
@@ -487,7 +647,14 @@ export function smartRoute(prompt: string): { model: string; task: ModelRoutingT
 }
 
 // ============================================================
-// Retry with Fallback — automatic failover across providers
+// Retry with Fallback + Exponential Backoff
+//
+// Pattern:
+//   Attempt 1 → Provider A (no delay)
+//   Attempt 2 → Provider B (wait 100ms)
+//   Attempt 3 → Provider C (wait 300ms)
+//
+// This prevents thundering herd on a failing provider.
 // ============================================================
 
 export interface RetryResult<T> {
@@ -499,10 +666,11 @@ export interface RetryResult<T> {
   latencyMs: number;
 }
 
-/**
- * Execute a request with automatic retry across the fallback chain.
- * If provider A fails, try provider B, then C, up to MAX_RETRY_ATTEMPTS.
- */
+function backoffMs(attemptIndex: number): number {
+  // 100ms, 300ms, 900ms (3^i * 100)
+  return Math.round(BACKOFF_BASE_MS * Math.pow(3, attemptIndex));
+}
+
 export async function withRetry<T>(
   requestFn: (provider: ProviderEndpoint) => Promise<T>,
   options?: { maxAttempts?: number; skipProviders?: string[] }
@@ -520,11 +688,19 @@ export async function withRetry<T>(
     const provider = chain[i];
     if (!provider) break;
 
+    // Exponential backoff before retry (skip on first attempt)
+    if (i > 0) {
+      const delay = backoffMs(i - 1);
+      console.log(`[RETRY] Backoff ${delay}ms before attempt ${i + 1}...`);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+
     try {
       console.log(`[RETRY] Attempt ${i + 1}/${attempts} → ${provider.name} (score: ${Math.round(provider.score)})`);
       const result = await requestFn(provider);
       const latency = Date.now() - startTime;
       recordSuccess(provider, latency);
+      recordRequest(true, latency);
       console.log(`[RETRY] Success on ${provider.name} (${latency}ms, attempt ${i + 1})`);
       return {
         success: true,
@@ -543,6 +719,7 @@ export async function withRetry<T>(
   }
 
   const latency = Date.now() - startTime;
+  recordRequest(false, latency);
   console.error(`[RETRY] All ${attempts} attempts exhausted (${latency}ms)`);
   return {
     success: false,
@@ -555,50 +732,7 @@ export async function withRetry<T>(
 }
 
 // ============================================================
-// Request Metrics — track request counts and performance
-// ============================================================
-
-interface RequestMetrics {
-  totalRequests: number;
-  successfulRequests: number;
-  failedRequests: number;
-  totalLatencyMs: number;
-  lastRequestAt: number;
-}
-
-const requestMetrics: RequestMetrics = {
-  totalRequests: 0,
-  successfulRequests: 0,
-  failedRequests: 0,
-  totalLatencyMs: 0,
-  lastRequestAt: 0,
-};
-
-export function recordRequest(success: boolean, latencyMs: number) {
-  requestMetrics.totalRequests++;
-  requestMetrics.lastRequestAt = Date.now();
-  if (success) {
-    requestMetrics.successfulRequests++;
-  } else {
-    requestMetrics.failedRequests++;
-  }
-  requestMetrics.totalLatencyMs += latencyMs;
-}
-
-export function getRequestMetrics() {
-  return {
-    ...requestMetrics,
-    avgLatencyMs: requestMetrics.successfulRequests > 0
-      ? Math.round(requestMetrics.totalLatencyMs / requestMetrics.successfulRequests)
-      : 0,
-    successRate: requestMetrics.totalRequests > 0
-      ? ((requestMetrics.successfulRequests / requestMetrics.totalRequests) * 100).toFixed(1)
-      : "0.0",
-  };
-}
-
-// ============================================================
-// Helper: get all model names grouped by provider
+// Helpers
 // ============================================================
 
 export function getModelsByProvider(): Record<string, string[]> {
@@ -613,9 +747,6 @@ export function getModelsByProvider(): Record<string, string[]> {
   return modelsByProvider;
 }
 
-/**
- * Generate OpenAI-compatible models response
- */
 export function getOpenAIModelsResponse() {
   const models = Object.values(AVAILABLE_MODELS);
   return {
