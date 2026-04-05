@@ -1,0 +1,92 @@
+[
+  {
+    "url": "https://github.com/cheahjs/free-llm-api-resources",
+    "name": "cheahjs/free-llm-api-resources",
+    "snippet": "Free LLM API resources . This lists various services that provide free access or credits towards API-based LLM usage. Read more",
+    "host_name": "github.com",
+    "rank": 0,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://rasiksuhail.medium.com/the-2025-llm-api-playbook-i-tested-all-4-major-providers-so-you-dont-have-to-part-1-3-choosing-6dd11b47370b",
+    "name": "The 2025 LLM API Playbook: I Tested All 4 Major Providers So",
+    "snippet": "This comprehensive guide will help you navigate the complex world of LLM APIs . The API Revolution: Why This Matters Now. In 2024 – 2025 , ... Read more",
+    "host_name": "rasiksuhail.medium.com",
+    "rank": 1,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://www.instaclustr.com/education/open-source-ai/top-10-open-source-llms-for-2025",
+    "name": "Top 10 open source LLMs for 2025",
+    "snippet": "Top open source LLMs in 2024. 1. LL aMA 3 . Meta AI logo. Meta developed the LLaMA 3 family of large language models, which includes a collection of pretrained ... Read more",
+    "host_name": "www.instaclustr.com",
+    "rank": 2,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://madappgang.com/blog/best-free-ai-apis-for-2025-build-with-llms-without",
+    "name": "Best Free AI APIs for 2025: Build with LLMs Without",
+    "snippet": "Build smarter in 2025 with the best free AI APIs. Access GPT-4-level LLMs like DeepSeek and Llama without paying a penny – perfect for apps, bots, and ...",
+    "host_name": "madappgang.com",
+    "rank": 3,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://www.linkedin.com/pulse/free-llm-apis-including-deepseek-mohit-ahsan-khan-aqmic",
+    "name": "Free LLM APIs including DeepSeek",
+    "snippet": "The following is a step-by-step process of getting a free API key for DeepSeek R1 and a python code to execute your prompt(s). Read more",
+    "host_name": "www.linkedin.com",
+    "rank": 4,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://blog.n8n.io/open-source-llm",
+    "name": "The 11 best open-source LLMs for 2025",
+    "snippet": "Feb 10, 2025 — We've selected 11 popular open-source LLM models, focusing on both widely used and available in Ollama. Our review covers a range of pre-trained “base” models ... Read more",
+    "host_name": "blog.n8n.io",
+    "rank": 5,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://leonardomontini.dev/free-llm-api",
+    "name": "4 Free Methods to use LLM APIs in Development",
+    "snippet": "Sep 9, 2025 — Discover 4 different ways to use Large Language Model for free during development, including local and hosted options.",
+    "host_name": "leonardomontini.dev",
+    "rank": 6,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models",
+    "name": "Models | OpenAI API",
+    "snippet": "All latest OpenAI models support text and image input, text output, multilingual capabilities, and vision. Models are available via the Responses API and our ... Read more",
+    "host_name": "developers.openai.com",
+    "rank": 7,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://www.scribd.com/document/991767063/Top-8-Free-and-Paid-APIs-for-Your-LLM",
+    "name": "Top 8 Free and Paid APIs for Your LLM | PDF",
+    "snippet": "Some of the prominent LLM API providers include OpenAI (GPT-3.5, GPT-4), Google, Anthropic (Claude), Nvidia, and Deepinfra. Article Url - https://www. Read more",
+    "host_name": "www.scribd.com",
+    "rank": 8,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://developer.puter.com/tutorials/free-llm-api",
+    "name": "Free LLM API",
+    "snippet": "Mar 17, 2026 — This tutorial will show you how to access hundreds of large language models (LLMs) for free using Puter.js. Whether you need GPT, Claude, ... Read more",
+    "host_name": "developer.puter.com",
+    "rank": 9,
+    "date": "",
+    "favicon": ""
+  }
+]

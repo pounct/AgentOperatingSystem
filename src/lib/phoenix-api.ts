@@ -1,9 +1,8 @@
 /**
  * Phoenix LLM Gateway API Service
- * All API calls use the gateway with XTransformPort=8000
+ * All API calls route through the built-in Next.js gateway at /api/gateway/*
+ * No external port needed — the gateway runs as Next.js API routes.
  */
-
-const PHOENIX_PORT = 8010;
 
 // Types
 export interface HealthResponse {
@@ -51,9 +50,21 @@ export interface ProvidersStatusResponse {
   fallback_chain: string[];
 }
 
+export interface ModelInfo {
+  name: string;
+  family: string;
+  size: string;
+  capabilities: string[];
+  specialty: string;
+  pricing: { input: number; output: number };
+  provider?: string;
+}
+
 export interface ModelsResponse {
   models: Record<string, string[]>;
+  model_info?: Record<string, ModelInfo>;
   fallback_order: string[];
+  total?: number;
 }
 
 export interface UsageByModel {
@@ -96,15 +107,16 @@ export interface ErrorResponse {
 
 /**
  * Phoenix API fetch wrapper
- * Uses XTransformPort query parameter for gateway routing
+ * Routes through the built-in Next.js gateway at /api/gateway/*
  */
 async function phoenixFetch<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<{ data: T | null; error: ErrorResponse | null }> {
   try {
-    const url = `${endpoint}?XTransformPort=${PHOENIX_PORT}`;
-    const response = await fetch(url, {
+    // Map the original endpoint paths to /api/gateway/* routes
+    const gatewayUrl = `/api/gateway${endpoint}`;
+    const response = await fetch(gatewayUrl, {
       ...options,
       headers: {
         "Content-Type": "application/json",
@@ -151,7 +163,7 @@ export async function getProvidersStatus(): Promise<{
   data: ProvidersStatusResponse | null;
   error: ErrorResponse | null;
 }> {
-  return phoenixFetch<ProvidersStatusResponse>("/v1/providers/status");
+  return phoenixFetch<ProvidersStatusResponse>("/providers/status");
 }
 
 /**
@@ -161,7 +173,7 @@ export async function getModels(): Promise<{
   data: ModelsResponse | null;
   error: ErrorResponse | null;
 }> {
-  return phoenixFetch<ModelsResponse>("/v1/models");
+  return phoenixFetch<ModelsResponse>("/models");
 }
 
 /**
@@ -170,7 +182,7 @@ export async function getModels(): Promise<{
 export async function getUsage(
   apiKey: string
 ): Promise<{ data: UsageResponse | null; error: ErrorResponse | null }> {
-  return phoenixFetch<UsageResponse>("/v1/usage", {
+  return phoenixFetch<UsageResponse>("/usage", {
     headers: {
       "X-API-Key": apiKey,
     },
@@ -185,7 +197,7 @@ export async function generateText(
   prompt: string,
   model: string = "llama3.2:latest"
 ): Promise<{ data: GenerateResponse | null; error: ErrorResponse | null }> {
-  return phoenixFetch<GenerateResponse>("/v1/generate", {
+  return phoenixFetch<GenerateResponse>("/generate", {
     method: "POST",
     headers: {
       "X-API-Key": apiKey,
@@ -204,23 +216,36 @@ export const DEMO_API_KEYS = [
 ];
 
 // Model pricing per 1K tokens
-export const MODEL_PRICING: Record<string, { input: number; output: number; capabilities: string[] }> = {
+// Includes all free OllamaFreeAPI models + premium demo models
+export const MODEL_PRICING: Record<string, { input: number; output: number; capabilities: string[]; specialty?: string }> = {
+  // === FREE OllamaFreeAPI Models ===
+  "llama3.2:3b": { input: 0, output: 0, capabilities: ["chat", "code", "fast", "json"], specialty: "fast" },
+  "llama3.2:1b": { input: 0, output: 0, capabilities: ["chat", "fast", "json"], specialty: "fast" },
+  "llama3.1:8b": { input: 0, output: 0, capabilities: ["chat", "code", "tools", "json"], specialty: "code" },
+  "deepseek-r1:latest": { input: 0, output: 0, capabilities: ["reasoning", "chat", "code"], specialty: "reasoning" },
+  "deepseek-r1:8b": { input: 0, output: 0, capabilities: ["reasoning", "chat", "code"], specialty: "reasoning" },
+  "gpt-oss:20b": { input: 0, output: 0, capabilities: ["chat", "code", "reasoning"], specialty: "reasoning" },
+  "mistral:latest": { input: 0, output: 0, capabilities: ["chat", "code", "fast"], specialty: "balanced" },
+  "mistral:7b": { input: 0, output: 0, capabilities: ["chat", "code", "fast"], specialty: "balanced" },
+  "mistral-nemo:custom": { input: 0, output: 0, capabilities: ["chat", "code", "reasoning"], specialty: "balanced" },
+  "gemma2:9b": { input: 0, output: 0, capabilities: ["chat", "code"], specialty: "balanced" },
+  "qwen2.5:14b": { input: 0, output: 0, capabilities: ["chat", "code", "reasoning", "multilingual"], specialty: "reasoning" },
+  "smollm2:135m": { input: 0, output: 0, capabilities: ["chat", "fast"], specialty: "fast" },
+  "bakllava:latest": { input: 0, output: 0, capabilities: ["vision", "chat"], specialty: "vision" },
+  "phi4:latest": { input: 0, output: 0, capabilities: ["reasoning", "code", "chat"], specialty: "code" },
+  // === Premium Demo Models ===
   "gpt-4o": { input: 0.005, output: 0.015, capabilities: ["chat", "vision", "function-calling"] },
   "gpt-4-turbo": { input: 0.01, output: 0.03, capabilities: ["chat", "vision", "function-calling"] },
   "gpt-3.5-turbo": { input: 0.0005, output: 0.0015, capabilities: ["chat", "function-calling"] },
   "gpt-4o-mini": { input: 0.00015, output: 0.0006, capabilities: ["chat", "vision", "function-calling"] },
   "llama3.2:latest": { input: 0.0001, output: 0.0001, capabilities: ["chat", "code"] },
-  "llama3.1:8b": { input: 0.0001, output: 0.0001, capabilities: ["chat", "code"] },
   "llama3.1:70b": { input: 0.0008, output: 0.0008, capabilities: ["chat", "code", "reasoning"] },
-  "mistral:7b": { input: 0.0001, output: 0.0001, capabilities: ["chat", "code"] },
-  "mistral:latest": { input: 0.0001, output: 0.0001, capabilities: ["chat", "code"] },
   "codellama:34b": { input: 0.0004, output: 0.0004, capabilities: ["code"] },
   "codellama:7b": { input: 0.0001, output: 0.0001, capabilities: ["code"] },
   "deepseek-coder:6.7b": { input: 0.0001, output: 0.0001, capabilities: ["code"] },
   "deepseek-coder:33b": { input: 0.0003, output: 0.0003, capabilities: ["code"] },
   "phi3:mini": { input: 0.0001, output: 0.0001, capabilities: ["chat", "code"] },
   "phi3:medium": { input: 0.0002, output: 0.0002, capabilities: ["chat", "code"] },
-  "gemma2:9b": { input: 0.0001, output: 0.0001, capabilities: ["chat"] },
   "gemma2:27b": { input: 0.0003, output: 0.0003, capabilities: ["chat", "reasoning"] },
   "qwen2:7b": { input: 0.0001, output: 0.0001, capabilities: ["chat", "multilingual"] },
   "qwen2:72b": { input: 0.0006, output: 0.0006, capabilities: ["chat", "reasoning", "multilingual"] },

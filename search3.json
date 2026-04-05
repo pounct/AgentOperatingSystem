@@ -1,0 +1,92 @@
+[
+  {
+    "url": "https://dev.to/ismailisimba/deploying-an-llm-on-serverless-ollama-gcloud-for-freeish-59n9",
+    "name": "Deploying an LLM on Serverless (Ollama + GCloud) for Free(ish)",
+    "snippet": "In this article, we'll learn how to deploy an LLM to a Google Cloud Run endpoint and why that can be useful.",
+    "host_name": "dev.to",
+    "rank": 0,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://sebastianpdw.medium.com/serverless-llm-inference-with-ollama-29596ba5dd4e",
+    "name": "Serverless LLM inference with Ollama | by Sebastian Panman de Wit",
+    "snippet": "Built on top of Ollama's, this repo allows you to quickly and cheaply deploy any popular open-source LLM as a serverless API.",
+    "host_name": "sebastianpdw.medium.com",
+    "rank": 1,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://docs.runpod.io/tutorials/serverless/run-ollama-inference",
+    "name": "Run Ollama on Serverless (CPU) - Runpod Documentation",
+    "snippet": "Run an Ollama server on. Serverless CPU workers for LLM inference. This tutorial focuses on CPU compute, but you can also select a GPU for faster performance.",
+    "host_name": "docs.runpod.io",
+    "rank": 2,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://ollama.com/ALIENTELLIGENCE/serverlesscomputingengineer",
+    "name": "ALIENTELLIGENCE/serverlesscomputingengineer - Ollama",
+    "snippet": "AI Serverless Computing Engineer. AI Serverless Computing Engineer. Cancel. tools. CLI cURL. Python JavaScript. Documentation Documentation. ollama run ...",
+    "host_name": "ollama.com",
+    "rank": 3,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://github.com/mfoud444/ollamafreeapi",
+    "name": "OllamaFreeAPI: Free Distributed API for Ollama LLMs  - GitHub",
+    "snippet": "Our free API is powered by distributed community nodes: Fast response times; Automatic load balancing and server selection; Real-time availability checks. API ... Missing: serverless | Show results with: serverless",
+    "host_name": "github.com",
+    "rank": 4,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://railway.com/deploy/ollama-or-self-host-open-source-llms",
+    "name": "Deploy Ollama [Updated Apr '26] - Railway",
+    "snippet": "This Railway template deploys a fully configured Ollama model server that exposes an OpenAI-compatible API, ready for use with Flowise, ...",
+    "host_name": "railway.com",
+    "rank": 5,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://ollama.com/pricing",
+    "name": "Pricing - Ollama",
+    "snippet": "Everything in Free, plus: Run 3 cloud models at a time; 50x more cloud usage than Free; Upload and share private models. Ollama. Max. For your most demanding ... Missing: serverless | Show results with: serverless",
+    "host_name": "ollama.com",
+    "rank": 6,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://codegive.com/blog/serverless_ollama.php",
+    "name": "Serverless Ollama (2024): Deploy Local LLMs Effortlessly & Cut",
+    "snippet": "Unlock serverless Ollama deployments for scalable, cost-efficient LLM inference. Learn to host local AI models without managing servers.",
+    "host_name": "codegive.com",
+    "rank": 7,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://modal.com/docs/examples/ollama",
+    "name": "Run open-source LLMs with Ollama on Modal",
+    "snippet": "Ollama is a popular tool for running open-source large language models (LLMs) locally. It provides a simple API, including OpenAI compatibility, ...",
+    "host_name": "modal.com",
+    "rank": 8,
+    "date": "",
+    "favicon": ""
+  },
+  {
+    "url": "https://www.koyeb.com/deploy/ollama",
+    "name": "Deploy Ollama One-Click App - Koyeb",
+    "snippet": "Ollama exposes a REST API and provides Python and JavaScript libraries to integrate with your apps easily. Deploy Ollama for free. Get up to $200 in credit to ...",
+    "host_name": "www.koyeb.com",
+    "rank": 9,
+    "date": "",
+    "favicon": ""
+  }
+]

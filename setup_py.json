@@ -1,0 +1,18 @@
+{
+  "code": 200,
+  "data": {
+    "description": "",
+    "html": "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">from setuptools import setup, find_packages\nimport os\n\n# Read version from version.py without importing\ndef get_version():\n    version_file = os.path.join('ollamafreeapi', 'version.py')\n    with open(version_file, 'r') as f:\n        for line in f:\n            if line.startswith('VERSION'):\n                return line.split('=')[1].strip().strip('\"\\'')\n    return '0.0.0'\n\nsetup(\n    name=\"ollamafreeapi\",\n    version=get_version(),\n    packages=find_packages(),\n    package_data={\n        'ollamafreeapi': ['ollama_json/*.json'],\n    },\n    install_requires=[\n        'ollama>=0.1.0',\n    ],\n    author=\"Mohammed Foud\",\n    author_email=\"mfoud444@gmail.com\",\n    description=\"A lightweight client for interacting with LLMs served via Ollama\",\n    long_description=open(\"README.md\").read(),\n    long_description_content_type=\"text/markdown\",\n    url=\"https://github.com/mfoud444/ollamafreeapi\",\n    classifiers=[\n        \"Programming Language :: Python :: 3\",\n        \"License :: OSI Approved :: MIT License\",\n        \"Operating System :: OS Independent\",\n    ],\n    python_requires=\">=3.7\",\n)</pre></body></html>",
+    "title": "",
+    "url": "https://raw.githubusercontent.com/mfoud444/ollamafreeapi/main/setup.py",
+    "usage": {
+      "tokens": 307
+    }
+  },
+  "meta": {
+    "usage": {
+      "tokens": 307
+    }
+  },
+  "status": 20000
+}

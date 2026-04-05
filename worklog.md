@@ -55,3 +55,34 @@ Stage Summary:
 - Dashboard now connects to free LLM provider by default
 - Zero cost, no API keys required for basic usage
 - Models include: llama3.2:3b, deepseek-r1:latest, gpt-oss:20b, mistral:latest, qwen2.5:14b, phi4:latest, etc.
+
+---
+## Task ID: 3 - gateway-routes
+### Work Task
+Replace the Bun mini-service (ollama-free-gateway on port 8010) with native Next.js API routes, eliminating the external process dependency that was causing crashes.
+
+### Work Summary
+- Read and analyzed the full `mini-services/ollama-free-gateway/index.ts` Hono service (740 lines)
+- Created shared library `src/app/api/gateway/lib/models.ts` with:
+  - 14 model registry (AVAILABLE_MODELS) with metadata
+  - 3 provider endpoints (Vercel Free, Fly.io #2, Fly.io #1) with initial scores
+  - Circuit breaker logic (threshold: 3 failures, 30s cooldown, half_open recovery)
+  - Provider scoring (latency penalty, failure penalty, success bonus)
+  - `findBestProvider()`, `recordSuccess()`, `recordFailure()` helpers
+  - `gatewayStartTime` for uptime tracking
+- Created 7 Next.js App Router route handlers:
+  1. `GET /api/gateway/health` — Local-only health (no external calls), returns provider circuit states
+  2. `GET /api/gateway/models` — Returns model names + detailed model_info
+  3. `GET /api/gateway/providers/status` — Provider health, scoring, fallback chain
+  4. `POST /api/gateway/generate` — Proxies text generation with circuit breaker routing
+  5. `POST /api/gateway/chat/completions` — OpenAI-compatible chat completions (streaming + non-streaming)
+  6. `GET /api/gateway/usage` — Free tier unlimited usage
+  7. `GET /api/gateway/model-info` — All model detailed info
+- All routes use `export const dynamic = 'force-dynamic'` to prevent caching
+- All routes use `NextResponse.json()` with proper error handling via try/catch
+- Updated `src/lib/phoenix-api.ts`:
+  - Removed `PHOENIX_PORT` and `XTransformPort` query parameter pattern
+  - `phoenixFetch` now calls `/api/gateway${endpoint}` directly (no external port)
+  - Endpoint mapping: `/health` → `/api/gateway/health`, `/v1/models` → `/api/gateway/models`, etc.
+- Dev server compiles successfully, `/api/gateway/usage` returns 200 (confirmed in dev.log)
+- Pre-existing lint errors in `Models.tsx` (missing Button import) are unrelated to this change
