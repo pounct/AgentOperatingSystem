@@ -27,8 +27,8 @@ export function ApiPlayground() {
   const { models, providers } = usePhoenixApi();
   const { loading, response, error, generate, reset } = useGenerateText();
 
-  const [apiKey, setApiKey] = useState("demo_pro");
-  const [selectedModel, setSelectedModel] = useState("llama3.2:latest");
+  const [apiKey, setApiKey] = useState("free");
+  const [selectedModel, setSelectedModel] = useState("llama3.2:3b");
   const [prompt, setPrompt] = useState("Explain what makes a great API design.");
   const [copied, setCopied] = useState(false);
 

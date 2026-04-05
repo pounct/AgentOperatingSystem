@@ -51,7 +51,7 @@ export default function Dashboard() {
   const [activeSection, setActiveSection] = useState<NavSection>("overview");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [apiKey, setApiKey] = useState("demo_pro");
+  const [apiKey, setApiKey] = useState("free");
   const { theme, setTheme, resolvedTheme } = useTheme();
 
   // mounted is derived from resolvedTheme (null on server, string on client)

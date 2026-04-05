@@ -3,7 +3,7 @@
  * All API calls use the gateway with XTransformPort=8000
  */
 
-const PHOENIX_PORT = 8000;
+const PHOENIX_PORT = 8010;
 
 // Types
 export interface HealthResponse {
@@ -198,7 +198,7 @@ export async function generateText(
  * Demo API keys with their budget limits
  */
 export const DEMO_API_KEYS = [
-  { key: "demo_free", name: "Demo Free Tier", budget: 0 },
+  { key: "free", name: "Free Tier (OllamaFreeAPI)", budget: 0 },
   { key: "demo_pro", name: "Demo Pro", budget: 50 },
   { key: "demo_enterprise", name: "Demo Enterprise", budget: 500 },
 ];
