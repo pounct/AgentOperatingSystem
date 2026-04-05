@@ -23,6 +23,21 @@ export interface HealthResponse {
     alive_providers: number;
     total_models: number;
   };
+  metrics?: {
+    total_requests: number;
+    success_rate: string;
+    avg_latency_ms: number;
+    health_cache: {
+      size: number;
+      ttl_ms: number;
+    };
+    recovery_loop?: {
+      active: boolean;
+      interval_ms: number;
+      last_run: number;
+      open_providers_recovered: number;
+    };
+  };
 }
 
 export interface ProviderHealthDTO {
@@ -32,6 +47,8 @@ export interface ProviderHealthDTO {
   latency_ms?: number;
   circuit_state?: "open" | "closed" | "half_open";
   score?: number;
+  confidence?: number;
+  tier?: string;
   models_available?: number;
 }
 
@@ -46,7 +63,22 @@ export interface Provider {
   available: boolean;
   latency: number;
   score?: number;
+  confidence?: {
+    score: number;
+    recent_success_rate: string;
+    global_success_rate: string;
+    latency_stability: string;
+    uptime: string;
+  };
   circuit_state?: string;
+  circuit_history?: {
+    open_count: number;
+    recovery_count: number;
+    total_open_time_ms: number;
+  };
+  tier?: string;
+  health_cached?: boolean;
+  is_last_resort?: boolean;
 }
 
 export interface ProvidersStatusResponse {
@@ -54,6 +86,18 @@ export interface ProvidersStatusResponse {
   active_provider: string | null;
   fallback_chain: string[];
   total_models: number;
+  recovery?: {
+    active: boolean;
+    interval_ms: number;
+    last_run: number;
+    providers_recovered: number;
+    total_attempts: number;
+  };
+  metrics?: {
+    total_requests: number;
+    success_rate: string;
+    avg_latency_ms: number;
+  };
 }
 
 export interface ModelInfo {

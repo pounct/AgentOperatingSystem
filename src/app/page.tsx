@@ -234,9 +234,9 @@ export default function Dashboard() {
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="font-medium">Phoenix Runtime OS</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
-                <span>v3.0</span>
+                <span>v4.0</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
-                <span>The 5 Pillars</span>
+                <span>Production Runtime</span>
               </div>
               <div className="flex items-center gap-1">
                 <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>

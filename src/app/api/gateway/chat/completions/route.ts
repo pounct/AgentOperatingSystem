@@ -2,7 +2,8 @@
  * POST /api/gateway/chat/completions
  *
  * Proxies OpenAI-compatible chat completion requests with retry.
- * v3: Smart routing, exponential backoff, dynamic scoring, streaming.
+ * v4: Smart routing, exponential backoff, dynamic scoring, streaming,
+ * tier-based fallback, last resort support.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -12,14 +13,15 @@ import {
   ensureProvidersProbed,
   withRetry,
   smartRoute,
+  startRecoveryLoop,
 } from "@/lib/providers";
 import type { ProviderEndpoint } from "@/lib/providers";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  // Fire-and-forget: ensure providers are probed in background
   ensureProvidersProbed();
+  startRecoveryLoop();
 
   try {
     const body = await request.json();
@@ -98,8 +100,10 @@ export async function POST(request: NextRequest) {
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
           "X-Provider": result.provider?.name || "unknown",
+          "X-Provider-Tier": result.provider?.tier || "free",
           "X-Routed-Task": routedTask || "none",
           "X-Retry-Attempts": String(result.attempts),
+          "X-Confidence": String(result.provider ? Math.round(result.provider.confidence.score) : 0),
         },
       });
     }
@@ -161,9 +165,11 @@ export async function POST(request: NextRequest) {
         total_tokens: (data.prompt_eval_count || 0) + (data.eval_count || 0),
       },
       provider: result.provider?.name || "unknown",
+      provider_tier: result.provider?.tier || "free",
       routed_task: routedTask,
       retry_attempts: result.attempts,
       latency_ms: result.latencyMs,
+      confidence: result.provider ? Math.round(result.provider.confidence.score) : 0,
       cost: 0.0,
     });
   } catch (err) {

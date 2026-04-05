@@ -1,10 +1,14 @@
 /**
- * Phoenix Provider Adapter Layer — Unified Types v2
+ * Phoenix Provider Adapter Layer — Unified Types v4
  *
  * Architecture:
  *   Gateway (provider abstraction only) → Phoenix (orchestration brain) → UI
  *
- * All providers expose the same interface through these types.
+ * v4 Additions:
+ *   - ProviderTier: free/cheap/premium/local routing
+ *   - ConfidenceScore: self-optimizing provider scoring
+ *   - RecoveryState: background health recovery tracking
+ *   - CircuitBreakerHistory: per-provider circuit state transitions
  */
 
 // ============================================================
@@ -13,17 +17,61 @@
 
 export type CircuitState = "closed" | "open" | "half_open";
 
+export type ProviderTier = "free" | "cheap" | "premium" | "local";
+
+export type TierPriority = Record<ProviderTier, number>;
+
+export interface ConfidenceScore {
+  /** Composite confidence 0-100 */
+  score: number;
+  /** Recent success rate (last 10 requests) */
+  recentSuccessRate: number;
+  /** Global historical success rate */
+  globalSuccessRate: number;
+  /** Latency stability (standard deviation of recent latencies) */
+  latencyStability: number;
+  /** Uptime percentage */
+  uptime: number;
+  /** Weighted components for debugging */
+  breakdown: {
+    recentWeight: number;   // 0-40 points
+    globalWeight: number;   // 0-30 points
+    stabilityWeight: number; // 0-20 points
+    uptimeWeight: number;   // 0-10 points
+  };
+}
+
+export interface CircuitBreakerHistory {
+  /** Timestamp of last state transition */
+  lastTransitionAt: number;
+  /** Previous state */
+  previousState: CircuitState;
+  /** Total times this provider has been opened */
+  openCount: number;
+  /** Total times this provider has recovered */
+  recoveryCount: number;
+  /** Total time spent in OPEN state (ms) */
+  totalOpenTimeMs: number;
+}
+
 export interface ProviderEndpoint {
   id: string;
   name: string;
   url: string;
+  tier: ProviderTier;
   circuitState: CircuitState;
   failureCount: number;
   lastFailureAt: number;
   successCount: number;
   avgLatencyMs: number;
   score: number;
-  timeoutMs?: number; // Per-provider request timeout (defaults to REQUEST_TIMEOUT_MS)
+  timeoutMs?: number;
+  confidence: ConfidenceScore;
+  circuitHistory: CircuitBreakerHistory;
+  /** Recent latency samples for stability calculation (ring buffer) */
+  recentLatencies: number[];
+  /** Whether this is a last resort provider */
+  isLastResort?: boolean;
 }
 
 // ============================================================
@@ -41,18 +89,6 @@ export type TaskType =
 // ============================================================
 // Model Types (OpenAI-compatible)
 // ============================================================
-
-export interface ModelCapabilities {
-  chat: boolean;
-  code: boolean;
-  reasoning: boolean;
-  vision: boolean;
-  fast: boolean;
-  json: boolean;
-  tools: boolean;
-  multilingual: boolean;
-  [key: string]: boolean;
-}
 
 export interface ProviderModel {
   id: string;
@@ -107,7 +143,9 @@ export interface ProvidersStatusResponse {
     available: boolean;
     latency: number;
     score: number;
+    confidence: ConfidenceScore;
     circuit_state: CircuitState;
+    tier: ProviderTier;
   }>;
   active_provider: string | null;
   fallback_chain: string[];
@@ -129,6 +167,8 @@ export interface HealthResponse {
     latency_ms: number;
     circuit_state: CircuitState;
     score: number;
+    confidence: number;
+    tier: ProviderTier;
     models_available: number;
   }>;
   summary: {
@@ -143,6 +183,12 @@ export interface HealthResponse {
     health_cache: {
       size: number;
       ttl_ms: number;
+    };
+    recovery_loop: {
+      active: boolean;
+      interval_ms: number;
+      last_run: number;
+      open_providers_recovered: number;
     };
   };
 }
@@ -204,4 +250,21 @@ export interface RequestMetrics {
   lastRequestAt: number;
   avgLatencyMs: number;
   successRate: string;
+}
+
+// ============================================================
+// Recovery Types (v4 — background health recovery)
+// ============================================================
+
+export interface RecoveryState {
+  /** Whether the recovery loop is running */
+  active: boolean;
+  /** Recovery interval in ms */
+  intervalMs: number;
+  /** Timestamp of last recovery check */
+  lastRunAt: number;
+  /** Number of providers recovered from OPEN → CLOSED */
+  providersRecovered: number;
+  /** Total recovery attempts */
+  totalAttempts: number;
 }

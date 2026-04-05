@@ -1,17 +1,18 @@
 /**
- * Phoenix Provider Adapter — Index v3
+ * Phoenix Provider Adapter — Index v4
  *
  * Central export point for all provider adapters.
  * Currently: OllamaFreeAPI only.
  * Future: OpenRouter, Local Ollama, vLLM, etc.
  *
- * v3 Exports:
- *   - globalThis singleton for metrics + state (survives hot reload)
- *   - Dynamic provider scoring (composite formula)
- *   - Health cache with auto-probe
- *   - Exponential backoff on retry
- *   - Model router (task-based)
- *   - Circuit breaker with proper state transitions
+ * v4 Exports:
+ *   - Full circuit breaker state machine (CLOSED ↔ OPEN ↔ HALF_OPEN)
+ *   - Provider tier system (free/cheap/premium/local)
+ *   - Confidence score (self-optimizing composite)
+ *   - Background health recovery loop
+ *   - Latency measurement with performance.now()
+ *   - Last resort provider support
+ *   - Circuit breaker history tracking
  */
 
 export {
@@ -30,11 +31,14 @@ export {
   HEALTH_CACHE_TTL_MS,
   MAX_RETRY_ATTEMPTS,
   BACKOFF_BASE_MS,
+  RECOVERY_LOOP_INTERVAL_MS,
+  MAX_RECENT_LATENCIES,
+  TIER_PRIORITY,
 
   // Static model registry
   AVAILABLE_MODELS,
 
-  // Circuit breaker
+  // Circuit breaker (full state machine)
   recordSuccess,
   recordFailure,
   findBestProvider,
@@ -48,6 +52,11 @@ export {
   setHealthCacheEntry,
   getHealthCacheStats,
   invalidateHealthCache,
+
+  // Background recovery loop (v4)
+  startRecoveryLoop,
+  stopRecoveryLoop,
+  getRecoveryState,
 
   // Model routing
   selectModelForTask,
@@ -76,9 +85,13 @@ export type {
   HealthResponse,
   UsageResponse,
   CircuitState,
+  ProviderTier,
+  ConfidenceScore,
+  CircuitBreakerHistory,
   TaskType,
   SmartRouteResult,
   RetryResult,
   HealthCacheStats,
   RequestMetrics,
+  RecoveryState,
 } from "./types";

@@ -1,8 +1,9 @@
 /**
  * GET /api/gateway/providers/status
  *
- * Returns provider health, dynamic scoring, fallback chain, and cache status.
- * v3: auto-probe, globalThis singleton, dynamic scoring formula.
+ * Returns provider health, dynamic scoring, confidence scores,
+ * tier information, fallback chain, and cache/recovery status.
+ * v4: tier system, confidence scoring, background recovery.
  */
 
 import { NextResponse } from "next/server";
@@ -13,41 +14,52 @@ import {
   getHealthCacheStats,
   getRequestMetrics,
   ensureProvidersProbed,
+  startRecoveryLoop,
+  getRecoveryState,
 } from "@/lib/providers";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  // Trigger background probing
   ensureProvidersProbed();
+  startRecoveryLoop();
 
   try {
     const providers = getProviders();
     const best = findBestProvider();
     const cacheStats = getHealthCacheStats();
     const metrics = getRequestMetrics();
+    const recovery = getRecoveryState();
 
     return NextResponse.json({
       providers: providers.map((p) => ({
         name: p.name,
-        description: `Free Ollama endpoint (${p.url})`,
+        description: `${p.tier.toUpperCase()} tier — ${p.url}`,
         models_count: Object.keys(AVAILABLE_MODELS).length,
         available: p.circuitState !== "open",
         latency: Math.round(p.avgLatencyMs),
         score: Math.round(p.score),
-        score_breakdown: {
-          success_rate: p.successCount + p.failureCount > 0
-            ? ((p.successCount / (p.successCount + p.failureCount)) * 100).toFixed(1)
-            : "100.0",
-          failures: p.failureCount,
+        confidence: {
+          score: Math.round(p.confidence.score),
+          recent_success_rate: (p.confidence.recentSuccessRate * 100).toFixed(1),
+          global_success_rate: (p.confidence.globalSuccessRate * 100).toFixed(1),
+          latency_stability: (p.confidence.latencyStability * 100).toFixed(1),
+          uptime: (p.confidence.uptime * 100).toFixed(1),
         },
         circuit_state: p.circuitState,
+        circuit_history: {
+          open_count: p.circuitHistory.openCount,
+          recovery_count: p.circuitHistory.recoveryCount,
+          total_open_time_ms: p.circuitHistory.totalOpenTimeMs,
+        },
+        tier: p.tier,
         timeout_ms: p.timeoutMs || 60000,
         health_cached: cacheStats.entries.some((e) => e.providerId === p.id),
+        is_last_resort: p.isLastResort || false,
       })),
       active_provider: best?.name || null,
       fallback_chain: providers
-        .filter((p) => p.circuitState !== "open")
+        .filter((p) => p.circuitState !== "open" || p.isLastResort)
         .sort((a, b) => b.score - a.score)
         .map((p) => p.name),
       total_models: Object.keys(AVAILABLE_MODELS).length,
@@ -57,9 +69,17 @@ export async function GET() {
         entries: cacheStats.entries.map((e) => ({
           provider: e.providerId,
           alive: e.alive,
+          latency_ms: e.latencyMs,
           age_ms: e.ageMs,
           stale: e.stale,
         })),
+      },
+      recovery: {
+        active: recovery.active,
+        interval_ms: recovery.intervalMs,
+        last_run: recovery.lastRunAt,
+        providers_recovered: recovery.providersRecovered,
+        total_attempts: recovery.totalAttempts,
       },
       metrics: {
         total_requests: metrics.totalRequests,

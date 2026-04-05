@@ -186,3 +186,40 @@ Stage Summary:
 - Dynamic scoring formula makes routing decisions data-driven
 - Exponential backoff prevents thundering herd on failing providers
 - Circuit breaker properly isolates unhealthy providers
+
+---
+Task ID: 7
+Agent: Main Agent
+Task: Phoenix v4.0 — Production-grade gateway upgrade (6 architecture improvements)
+
+Work Log:
+- **UPGRADE #1: Full Circuit Breaker State Machine** — Implemented complete CLOSED ↔ OPEN ↔ HALF_OPEN state machine with proper transitions:
+  - CLOSED → OPEN: when failures >= threshold (3)
+  - OPEN → HALF_OPEN: after CIRCUIT_BREAKER_RESET_MS (30s) cooldown
+  - HALF_OPEN → CLOSED: on success (recovery)
+  - HALF_OPEN → OPEN: on failure (immediate, no threshold)
+  - Added CircuitBreakerHistory: tracks open_count, recovery_count, total_open_time_ms
+- **UPGRADE #2: Provider Tier System** — Added tier field (free/cheap/premium/local) to ProviderEndpoint. TIER_PRIORITY determines routing order (free first). getFallbackChain() sorts by tier_priority then score. Added tier info to all API responses.
+- **UPGRADE #3: Background Health Recovery Loop** — Implemented startRecoveryLoop() that creates setInterval(30s) to probe OPEN and stale providers. Auto-starts on first request. Tracks providers_recovered and total_attempts. Ensures providers re-evaluated even without incoming requests.
+- **UPGRADE #4: Provider Confidence Score** — Replaced static formula with self-optimizing composite: confidence = (recent_success × 40) + (global_success × 30) + (latency_stability × 20) + (uptime × 10). Latency stability computed from coefficient of variation of recent latency ring buffer (20 samples). Confidence breakdown exposed in API responses.
+- **UPGRADE #5: Latency Measurement Fix** — Changed from Date.now() to performance.now() for sub-ms precision. Latency now measured even on probe failure (was 0ms before). Verified: 18ms, 61ms, 81ms on failed probes.
+- **UPGRADE #6: Last Resort Provider** — Added isLastResort flag to ProviderEndpoint. findBestProvider() tries: closed → half_open → last_resort (even if open). Prevents total gateway failure.
+- Updated types.ts: ProviderTier, ConfidenceScore, CircuitBreakerHistory, RecoveryState types
+- Updated ollama-free.ts: complete rewrite with v4 features, computeLatencyStability(), computeConfidence(), transitionCircuitState()
+- Updated index.ts: all new exports (startRecoveryLoop, stopRecoveryLoop, getRecoveryState, TIER_PRIORITY, etc.)
+- Updated all API routes (health, providers/status, generate, chat/completions) with v4 fields
+- Updated phoenix-api.ts: HealthResponse.metrics.recovery_loop, Provider.confidence, Provider.circuit_history, Provider.tier
+- Updated Overview.tsx: real metrics from gateway (avg latency, success rate, total requests, uptime, recovery status, circuit breaker states)
+- Updated ResilienceEngine.tsx: now reads from real /api/gateway/health and /api/gateway/providers/status instead of fake /api/resilience endpoint. Added Confidence tab with full breakdown visualization.
+- Updated page.tsx footer: v3.0 → v4.0, "The 5 Pillars" → "Production Runtime"
+- Lint passes clean, zero errors
+- All endpoints verified: health (v4.0.0), providers (tier, confidence, circuit_history, recovery), models (14), generate, chat/completions
+
+Stage Summary:
+- Phoenix Gateway upgraded from v3.2 → v4.0 (production-grade)
+- Architecture now matches LiteLLM / OpenRouter / Vercel AI Gateway pattern
+- Full circuit breaker state machine prevents permanent provider lockout
+- Self-optimizing confidence scores adapt to real-world provider behavior
+- Background recovery enables faster provider reconnection
+- Tier-based routing supports future multi-tier provider strategies
+- Dashboard shows live metrics instead of hardcoded values

@@ -2,7 +2,8 @@
  * POST /api/gateway/generate
  *
  * Proxies generate requests with automatic retry across providers.
- * v3: Smart routing, retry with exponential backoff, dynamic scoring.
+ * v4: Smart routing, retry with exponential backoff, dynamic scoring,
+ * tier-based fallback, last resort support.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -12,14 +13,15 @@ import {
   ensureProvidersProbed,
   withRetry,
   smartRoute,
+  startRecoveryLoop,
 } from "@/lib/providers";
 import type { ProviderEndpoint } from "@/lib/providers";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  // Fire-and-forget: ensure providers are probed in background
   ensureProvidersProbed();
+  startRecoveryLoop();
 
   try {
     const body = await request.json();
@@ -54,7 +56,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Execute with retry across fallback chain (withRetry handles recordRequest)
+    // Execute with retry across fallback chain
     const result = await withRetry(
       async (provider: ProviderEndpoint) => {
         const timeoutMs = provider.timeoutMs || 60000;
@@ -88,9 +90,12 @@ export async function POST(request: NextRequest) {
               errors: result.errors,
               providers: getProviders().map((p) => ({
                 name: p.name,
+                tier: p.tier,
                 state: p.circuitState,
                 failures: p.failureCount,
                 score: Math.round(p.score),
+                confidence: Math.round(p.confidence.score),
+                is_last_resort: p.isLastResort || false,
               })),
             },
             request_id: `req_${Date.now()}`,
@@ -105,6 +110,7 @@ export async function POST(request: NextRequest) {
       response: data.response || data.message?.content || "",
       model: selectedModel,
       provider: result.provider?.name || "unknown",
+      provider_tier: result.provider?.tier || "free",
       provider_url: result.provider?.url || "",
       latency_ms: result.latencyMs,
       cached: data.cached || false,
