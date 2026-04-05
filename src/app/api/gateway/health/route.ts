@@ -1,8 +1,8 @@
 /**
  * GET /api/gateway/health
  *
- * Local-only health check — no external calls.
- * Returns in-memory state from provider adapter.
+ * Local-only health check with cached provider probing.
+ * Returns in-memory state from provider adapter + request metrics.
  */
 
 import { NextResponse } from "next/server";
@@ -10,6 +10,8 @@ import {
   providerEndpoints,
   AVAILABLE_MODELS,
   gatewayStartTime,
+  getRequestMetrics,
+  getHealthCacheStats,
 } from "@/lib/providers";
 
 export const dynamic = "force-dynamic";
@@ -20,10 +22,13 @@ export async function GET() {
       (p) => p.circuitState !== "open"
     ).length;
 
+    const metrics = getRequestMetrics();
+    const cacheStats = getHealthCacheStats();
+
     return NextResponse.json({
       status: "healthy",
       provider: "phoenix-gateway",
-      version: "3.0.0",
+      version: "3.1.0",
       uptime_seconds: Math.floor((Date.now() - gatewayStartTime) / 1000),
       providers: providerEndpoints.map((p) => ({
         name: p.name,
@@ -38,6 +43,15 @@ export async function GET() {
         total_providers: providerEndpoints.length,
         alive_providers: alive,
         total_models: Object.keys(AVAILABLE_MODELS).length,
+      },
+      metrics: {
+        total_requests: metrics.totalRequests,
+        success_rate: metrics.successRate,
+        avg_latency_ms: metrics.avgLatencyMs,
+        health_cache: {
+          size: cacheStats.size,
+          ttl_ms: cacheStats.ttlMs,
+        },
       },
     });
   } catch (error) {

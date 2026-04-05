@@ -117,3 +117,40 @@ Stage Summary:
 - Providers page will show 3 providers with circuit breaker state, latency, scoring
 - Lint passes clean, all API endpoints verified working
 - Mini-service updated to OpenAI-compatible format for future integrations
+
+---
+Task ID: 5
+Agent: Main Agent
+Task: Phoenix v3.1 — Architecture upgrade (health cache, model router, retry with fallback, metrics)
+
+Work Log:
+- Cleaned stale references in ApiPlayground.tsx:
+  - Replaced 5 occurrences of `http://localhost:8000/v1/generate?XTransformPort=8000` → `/api/gateway/generate`
+  - Updated 6 endpoint paths in the reference table to use `/api/gateway/*` format
+- Upgraded `src/lib/providers/ollama-free.ts` to v2 with:
+  - Health cache (30s TTL) — `getHealthCacheEntry()`, `setHealthCacheEntry()`, `getHealthCacheStats()`, `invalidateHealthCache()`
+  - Model router — `selectModelForTask()`, `detectTaskFromPrompt()`, `smartRoute()` for 6 task types (reasoning, code, vision, chat, fast, creative)
+  - Retry with fallback — `withRetry()` tries up to 3 providers in score-descending order, returns detailed error report
+  - Request metrics — `recordRequest()`, `getRequestMetrics()` tracks total requests, success rate, avg latency
+  - Per-provider timeout — Vercel Free: 30s, Fly.io: 60s (configurable via `timeoutMs` field)
+- Upgraded `src/lib/providers/types.ts` with new types: TaskType, SmartRouteResult, RetryResult, HealthCacheStats, RequestMetrics, enhanced HealthResponse with metrics field
+- Updated `src/lib/providers/index.ts` to export all new v2 functions and types
+- Updated API routes:
+  - `health/route.ts` — Now includes metrics (total_requests, success_rate, avg_latency_ms, health_cache stats), version bumped to 3.1.0
+  - `providers/status/route.ts` — Now includes health_cache details, timeout_ms per provider, request metrics
+  - `generate/route.ts` — Smart routing via `auto_route:true` param, retry with fallback, proper error details
+  - `chat/completions/route.ts` — Smart routing, retry with fallback for both streaming and non-streaming, X-Provider/X-Routed-Task/X-Retry-Attempts response headers
+- Verified all endpoints:
+  - Health: 3 providers, 14 models, metrics included ✅
+  - Providers: fallback chain, health cache info, per-provider timeout ✅
+  - Models: 14 models with full metadata ✅
+  - Generate: retry mechanism correctly tried all 3 providers (Vercel 404, Fly.io fetch failed — external providers down) ✅
+- Lint passes clean, zero errors
+
+Stage Summary:
+- Phoenix Gateway upgraded from v3.0 → v3.1
+- Architecture now equivalent to: LiteLLM / OpenRouter / Vercel AI Gateway (simplified)
+- Key features: health caching, intelligent model routing, automatic failover, real-time metrics
+- Smart routing maps user intent to optimal model (e.g., "explain" → deepseek-r1, "code" → phi4, "fast" → smollm2)
+- All external providers (OllamaFreeAPI community servers) currently down — gateway correctly reports 503 with retry details
+- Adding new providers = creating a new file in `src/lib/providers/` and exporting from index.ts

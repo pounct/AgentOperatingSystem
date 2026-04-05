@@ -56,7 +56,7 @@ export function ApiPlayground() {
   };
 
   // Generate curl command
-  const curlCommand = `curl -X POST "http://localhost:8000/v1/generate?XTransformPort=8000" \\
+  const curlCommand = `curl -X POST "/api/gateway/generate" \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: ${apiKey}" \\
   -d '{
@@ -301,7 +301,7 @@ export function ApiPlayground() {
                     handleCopy(`import requests
 
 response = requests.post(
-    "http://localhost:8000/v1/generate?XTransformPort=8000",
+    "/api/gateway/generate",
     headers={
         "Content-Type": "application/json",
         "X-API-Key": "${apiKey}"
@@ -328,7 +328,7 @@ print(response.json())`)
                   {`import requests
 
 response = requests.post(
-    "http://localhost:8000/v1/generate?XTransformPort=8000",
+    "/api/gateway/generate",
     headers={
         "Content-Type": "application/json",
         "X-API-Key": "${apiKey}"
@@ -350,7 +350,7 @@ print(response.json())`}
                   className="absolute right-2 top-2"
                   onClick={() =>
                     handleCopy(`const response = await fetch(
-  "http://localhost:8000/v1/generate?XTransformPort=8000",
+  "/api/gateway/generate",
   {
     method: "POST",
     headers: {
@@ -380,7 +380,7 @@ console.log(data);`)
                   }}
                 >
                   {`const response = await fetch(
-  "http://localhost:8000/v1/generate?XTransformPort=8000",
+  "/api/gateway/generate",
   {
     method: "POST",
     headers: {
@@ -412,12 +412,12 @@ console.log(data);`}
         <CardContent>
           <div className="space-y-3">
             {[
-              { method: "GET", path: "/health", desc: "Health check" },
-              { method: "GET", path: "/v1/models", desc: "List all models" },
-              { method: "GET", path: "/v1/providers/status", desc: "Provider status" },
-              { method: "GET", path: "/v1/usage", desc: "Usage statistics (auth required)" },
-              { method: "POST", path: "/v1/generate", desc: "Generate text (auth + budget)" },
-              { method: "POST", path: "/v1/chat/completions", desc: "OpenAI-compatible chat" },
+              { method: "GET", path: "/api/gateway/health", desc: "Health check" },
+              { method: "GET", path: "/api/gateway/models", desc: "List all models" },
+              { method: "GET", path: "/api/gateway/providers/status", desc: "Provider status" },
+              { method: "GET", path: "/api/gateway/usage", desc: "Usage statistics (auth required)" },
+              { method: "POST", path: "/api/gateway/generate", desc: "Generate text (auth + budget)" },
+              { method: "POST", path: "/api/gateway/chat/completions", desc: "OpenAI-compatible chat" },
             ].map((endpoint) => (
               <div
                 key={endpoint.path}

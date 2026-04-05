@@ -1,5 +1,5 @@
 /**
- * Phoenix Provider Adapter Layer — Unified Types
+ * Phoenix Provider Adapter Layer — Unified Types v2
  *
  * Architecture:
  *   Gateway (provider abstraction only) → Phoenix (orchestration brain) → UI
@@ -23,7 +23,20 @@ export interface ProviderEndpoint {
   successCount: number;
   avgLatencyMs: number;
   score: number;
+  timeoutMs?: number; // Per-provider request timeout (defaults to REQUEST_TIMEOUT_MS)
 }
+
+// ============================================================
+// Task Types — for intelligent model routing
+// ============================================================
+
+export type TaskType =
+  | "reasoning"      // Complex logic, math, analysis
+  | "code"           // Programming, debugging
+  | "vision"         // Image understanding
+  | "chat"           // General conversation
+  | "fast"           // Quick responses, simple queries
+  | "creative";      // Writing, brainstorming
 
 // ============================================================
 // Model Types (OpenAI-compatible)
@@ -123,6 +136,15 @@ export interface HealthResponse {
     alive_providers: number;
     total_models: number;
   };
+  metrics?: {
+    total_requests: number;
+    success_rate: string;
+    avg_latency_ms: number;
+    health_cache: {
+      size: number;
+      ttl_ms: number;
+    };
+  };
 }
 
 /**
@@ -141,4 +163,45 @@ export interface UsageResponse {
   }>;
   tier: string;
   rate_limit: string;
+}
+
+// ============================================================
+// Routing & Retry Types
+// ============================================================
+
+export interface SmartRouteResult {
+  model: string;
+  task: string;
+  confidence: string;
+}
+
+export interface RetryResult<T> {
+  success: boolean;
+  data: T | null;
+  provider: ProviderEndpoint | null;
+  attempts: number;
+  errors: Array<{ provider: string; error: string }>;
+  latencyMs: number;
+}
+
+export interface HealthCacheStats {
+  size: number;
+  ttlMs: number;
+  entries: Array<{
+    providerId: string;
+    alive: boolean;
+    latencyMs: number;
+    ageMs: number;
+    stale: boolean;
+  }>;
+}
+
+export interface RequestMetrics {
+  totalRequests: number;
+  successfulRequests: number;
+  failedRequests: number;
+  totalLatencyMs: number;
+  lastRequestAt: number;
+  avgLatencyMs: number;
+  successRate: string;
 }
