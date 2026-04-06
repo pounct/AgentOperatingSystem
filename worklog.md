@@ -287,3 +287,283 @@ Stage Summary:
 - Priority classification provides differentiated error handling severity
 - Health API now exposes full loop telemetry for runtime monitoring
 - Architectural pattern matches production runtimes (Temporal, Ray, LangGraph)
+
+---
+Task ID: 2
+Agent: Kernel Builder
+Task: Phoenix v8 Kernel module
+
+Work Log:
+- Created registry.ts — Service registry with name→service mapping, priority-sorted listing, entry tracking
+- Created lifecycle.ts — Service lifecycle state machine (7 states + FAILED emergency, valid transition whitelist)
+- Created container.ts — PhoenixKernel with topological sort dependency ordering, graceful start/stop, service health tracking
+- Created index.ts — Re-exports + singleton (getKernel/initKernel)
+- Lint: clean
+
+Stage Summary:
+- Kernel provides service container pattern (register/start/stop/get)
+- Topological sort ensures correct dependency-ordered startup (Kahn's algorithm)
+- Graceful degradation on service failure (stop all started services)
+- Generic type-narrowing service lookup via get<T>()
+
+---
+Task ID: 3
+Agent: Telemetry Builder
+Task: Phoenix v8 Telemetry module
+
+Work Log:
+- Created eventBus.ts — Typed pub/sub event bus with ring buffer history (max 1000 events), unsubscribe via returned fn
+- Created tracer.ts — Execution tracer with hierarchical spans (parent-child tree), nested timing, event recording within spans
+- Created metrics.ts — Counters, gauges, histograms with percentile calculation (p50/p95/p99), dimensional labels
+- Created store.ts — Trace ring buffer store (max 200 traces) with filtered queries and pagination
+- Created index.ts — Singleton init wiring tracer→event bus, getTelemetryStatus() aggregating all subsystems
+- Lint: clean
+
+Stage Summary:
+- Event bus provides typed pub/sub for 30+ platform event types
+- Tracer creates hierarchical spans with parent-child relationships and nested timing
+- Metrics collector supports counter/gauge/histogram with percentile summaries
+- Trace store maintains ring buffer of 200 recent execution traces
+- Telemetry status aggregates all 4 subsystems into single snapshot
+
+---
+Task ID: 4
+Agent: Execution Engine Builder
+Task: Phoenix v8 Execution Engine module
+
+Work Log:
+- Created store.ts — Execution record store with CRUD, query (status/session/since filters), stats, auto-cleanup
+- Created context.ts — Execution context builder with merge and log field helpers (ExecutionContext type)
+- Created engine.ts — Full execution lifecycle (create/start/complete/fail/cancel/pause), step management, telemetry bridge via lazy dynamic import
+- Created index.ts — Singleton init + re-exports
+- Lint: clean
+
+Stage Summary:
+- Execution engine provides debuggable state machine for agent executions
+- Each lifecycle transition emits telemetry events (graceful if telemetry not ready)
+- Step management with status tracking, timing, token counting
+- Execution stats computed from actual stored records
+
+---
+Task ID: 5
+Agent: Main Orchestrator
+Task: Phoenix v8 Integration — Platform wiring, API routes, health update
+
+Work Log:
+- Created src/lib/platform/types.ts — Shared platform types (kernel, execution, telemetry)
+- Created src/lib/platform/services.ts — 6 PlatformService definitions (supervisor, telemetry, execution-engine, agent-runtime, scheduler, gateway)
+- Created src/lib/platform/init.ts — ensurePlatformInitialized() with idempotent flag
+- Created src/lib/platform/index.ts — Central re-exports
+- Created src/app/api/platform/status/route.ts — Kernel + execution + telemetry + supervisor status
+- Created src/app/api/platform/executions/route.ts — Execution listing with filters
+- Created src/app/api/platform/telemetry/route.ts — Events, traces, metrics with section filtering
+- Updated health endpoint — version 8.0.0, platform section with kernel/execution/telemetry
+
+Stage Summary:
+- Platform auto-initializes on first health check (idempotent)
+- 6 services start in dependency order via kernel topological sort
+- 3 new API routes for platform management
+- Health endpoint exposes full platform stack status
+
+---
+Task ID: 6
+Agent: Dashboard Builder
+Task: Phoenix v8 Platform Dashboard UI
+
+Work Log:
+- Created src/components/dashboard/PlatformView/index.tsx — Full platform dashboard (5 sections)
+- Updated page.tsx — Added "platform" nav section, v8.0 footer, "Agent Execution Platform" subtitle
+- Updated Sidebar.tsx — Added Platform nav item (Boxes icon), updated subtitle
+- Lint: clean
+
+Stage Summary:
+- Platform dashboard with kernel status, execution stats, telemetry overview
+- 6 services displayed in responsive grid with state badges and health dots
+- Recent executions table with expandable rows
+- 12-layer architecture stack visualization
+- Auto-refresh every 5 seconds with loading skeletons
+
+---
+Task ID: 7
+Agent: Main Orchestrator
+Task: Phoenix v8 Final verification
+
+Work Log:
+- Lint: clean (zero errors/warnings)
+- **10/10 HTTP 200 stability test passed** — zero failures
+- /api/platform/status: kernel running, 6/6 services healthy
+- /api/platform/executions: HTTP 200, returns empty execution list
+- /api/platform/telemetry: HTTP 200, returns telemetry data
+- Health endpoint: v8.0.0, "Agent Execution Platform" architecture
+- Cache latency: 5ms per health request (compile: ~2ms, render: ~4ms)
+- Kernel startup log: all 6 services initialized in dependency order
+
+Stage Summary:
+- Phoenix v8.0.0 = Agent Execution Platform
+- Phase 1 foundation complete: Kernel + Execution Engine + Telemetry
+- 6 platform services managed by kernel with dependency ordering
+- 3 new API routes for platform observability
+- Platform dashboard integrated into existing SPA navigation
+- Ready for Phase 2 (Agent Manager, Scheduler queues, Memory bus)
+
+---
+Task ID: 4
+Agent: Execution Engine Builder
+Task: Phoenix v8 Execution Engine module
+
+Work Log:
+- Created store.ts — Execution record store with CRUD, query, stats, cleanup (~175 lines)
+  - ExecutionStore class with Map-backed storage
+  - create, update, get, query (status/session/since filters), delete, count
+  - getStats() computes averages from actual stored data (zero-division safe)
+  - cleanup() removes expired records (terminal states at maxAge, active at 2×maxAge)
+  - countByStatus() helper for status-specific counts
+- Created context.ts — Execution context builder with merge and log field helpers (~110 lines)
+  - createExecutionContext() builds scoped context from correlation IDs
+  - mergeContext() shallow-merges overrides into base (metadata merged separately)
+  - contextToLogFields() flattens context to dot-notation Record<string, string> for logging
+- Created engine.ts — Full execution lifecycle with step management and telemetry integration (~460 lines)
+  - ExecutionEngine class orchestrating full lifecycle: create, start, complete, fail, cancel, pause
+  - Step management: addStep, updateStep, startStep, completeStep, failStep
+  - startStep sets status=running, increments currentStep
+  - completeStep sets status=completed, computes duration, increments completedSteps, accumulates tokens
+  - completeExecution sets completedAt, computes durationMs
+  - Telemetry bridge: lazy-loaded dynamic import of @/lib/telemetry with try/catch (graceful if not ready)
+  - Every lifecycle transition emits PlatformEvent via telemetry (execution.created/started/completed/failed/cancelled/paused, step.started/completed/failed, state.changed)
+  - All logging via runtimeLog from @/lib/runtime-supervisor
+  - Singleton via globalThis.__phoenixExecutionEngine (initExecutionEngine / getExecutionEngine)
+- Created index.ts — Singleton init + re-exports (~30 lines)
+  - Re-exports ExecutionStore, context functions, ExecutionEngine, singleton accessors
+  - Re-exports relevant platform types (ExecutionRecord, ExecutionStepRecord, ExecutionQuery, ExecutionStats, ExecutionStatus, ExecutionContext)
+- Fixed parsing error: two method signatures had stray `>` characters from Omit<...> closing bracket
+- Lint: clean (zero errors, zero warnings)
+
+Stage Summary:
+- Execution engine provides debuggable state machine for agent executions
+- Each lifecycle transition emits telemetry events (graceful if telemetry module not yet available)
+- Step management with status tracking, timing, and token counting
+- Execution stats computed from actual stored records (averages are data-driven)
+- In-memory store with TTL-based cleanup and filtered query support
+- Context builder provides scoped correlation IDs for distributed tracing
+- Singleton pattern for application-wide access via globalThis
+
+---
+Task ID: 2
+Agent: Kernel Builder
+Task: Phoenix v8 Kernel module
+
+Work Log:
+- Created `src/lib/kernel/registry.ts` (~110 lines) — ServiceRegistry class with name→service mapping, immutable descriptor snapshots, priority-sorted listing, duplicate registration detection with warning
+- Created `src/lib/kernel/lifecycle.ts` (~155 lines) — ServiceLifecycle state machine with 7 valid states + FAILED emergency target, transition validation via whitelist lookup table, state entry timestamps, forceState for emergency recovery
+- Created `src/lib/kernel/container.ts` (~310 lines) — PhoenixKernel class with:
+  - Kahn's algorithm topological sort with priority tiebreaker and cycle detection
+  - `start()`: dependency-ordered init→start per service, graceful degradation (stops all started services on any failure)
+  - `stop()`: reverse-order best-effort shutdown with try/catch per service
+  - `getStatus()` / `listServices()`: comprehensive observability with health checks
+  - Generic `get<T>()` with type narrowing
+  - Singleton via `globalThis.__phoenixKernel` with `getKernel()` / `initKernel()`
+- Created `src/lib/kernel/index.ts` (~14 lines) — Central re-exports for ServiceRegistry, ServiceLifecycle, PhoenixKernel, getKernel, initKernel
+- Fixed lint: replaced `require()` with static `import` for runtimeLog in registry.ts
+- Lint: kernel directory clean (zero errors/warnings). Pre-existing error in engine.ts is unrelated.
+
+Stage Summary:
+- Kernel provides service container pattern (register/start/stop/get)
+- Dependency graph ensures correct startup order via topological sort
+- Graceful degradation on service failure — all started services are stopped
+- Singleton pattern for global access via globalThis
+- All methods have JSDoc, TypeScript strict, zero `any` usage
+- Structured logging via runtimeLog with "Kernel" component tag
+
+---
+Task ID: 3
+Agent: Telemetry Builder
+Task: Phoenix v8 Telemetry module
+
+Work Log:
+- Created `src/lib/telemetry/eventBus.ts` — Typed event bus with ring buffer history (~175 lines)
+  - PlatformEventBus class with Map<PlatformEventType, Set<EventHandler>> handler registry
+  - Ring buffer history (max 1000 events) with shift() eviction
+  - on() returns unsubscribe function, off() cleans up empty handler sets
+  - emit() dispatches to handlers with try/catch guard, pushes to history
+  - getHistory() with type/since/limit filters, getHistoryCount(), clearHistory()
+  - Helper functions: generateEventId() (timestamp-random7), buildEventContext()
+- Created `src/lib/telemetry/tracer.ts` — Execution tracer with nested spans and timing (~290 lines)
+  - ExecutionTracer class managing spans (Map) and executions (Map)
+  - startSpan() creates active span with parent-child relationship via parentId
+  - endSpan() computes duration, updates status, idempotent (warns on double-end)
+  - addEvent() appends PlatformEvent to span, increments execution event count, emits via event bus
+  - startExecution() creates ExecutionTrace, emits execution.created event
+  - endExecution() finalizes trace, auto-closes remaining active spans
+  - Queries: getSpan, getExecution, getActiveSpans, getRecentExecutions, getExecutionDuration
+  - getStats() returns totalSpans/activeSpans/totalEvents/completedTraces
+  - Deferred event bus binding via setEventBus()
+- Created `src/lib/telemetry/metrics.ts` — Counters, gauges, histograms with percentile calculation (~250 lines)
+  - MetricsCollector class with three metric types: counters, gauges, histograms
+  - incrementCounter() — monotonically increasing values with optional labels
+  - setGauge() — point-in-time values with optional labels
+  - recordHistogram() — value distribution collection with optional labels
+  - Composite metric keys from sorted label key-value pairs for consistent deduplication
+  - getHistogramSummary() — full statistical summary (count, last, min, max, avg, p50, p95, p99)
+  - Percentile calculation: sort values, index = floor(count * percentile), clamped to bounds
+  - getAllMetrics() — aggregated summaries across all three metric types
+  - getMetricCount() — total unique metric count
+- Created `src/lib/telemetry/store.ts` — Trace ring buffer store (~135 lines)
+  - TraceStore class with array-based ring buffer (max 200 traces)
+  - store() appends trace, evicts oldest via shift() when over capacity
+  - query() with status/since/offset/limit filters, sorted by startTime desc
+  - getRecent(), get(), count(), clear(), getStats() (stored/maxSize/utilization)
+- Created `src/lib/telemetry/index.ts` — Singleton initialization + re-exports (~120 lines)
+  - initTelemetry() — idempotent initialization, wires tracer to event bus
+  - Singleton accessors: getEventBus(), getTracer(), getMetrics(), getTraceStore()
+  - getTelemetryStatus() — aggregates stats from all subsystems into TelemetryStatus
+    - Counts recent event types, identifies top slow operations by span type
+  - Re-exports all classes, types, and interfaces
+- All files use runtimeLog from @/lib/runtime-supervisor for structured logging
+- All types imported from @/lib/platform/types (PlatformEventType, PlatformEvent, ExecutionContext, TraceSpan, ExecutionTrace, ExecutionStatus, MetricSummary, TelemetryStatus)
+- TypeScript strict, zero `any` types, JSDoc on all public methods
+- Lint: clean (zero errors, zero warnings)
+
+Stage Summary:
+- Event bus provides typed pub/sub for all platform events with ring buffer history
+- Tracer creates hierarchical spans with parent-child relationships and nested timing
+- Metrics collector supports counter/gauge/histogram with percentile summaries
+- Trace store maintains ring buffer of 200 recent execution traces
+- All subsystems are singleton-accessible via globalThis for HMR-safe initialization
+
+---
+Task ID: 6
+Agent: Dashboard Builder
+Task: Phoenix v8 Platform Dashboard UI
+
+Work Log:
+- Created `src/components/dashboard/PlatformView/index.tsx` (~480 lines) — comprehensive platform dashboard
+  - Section 1: Kernel Status Card — kernel state (running/initializing/stopped/failed), service count (running/total), 6 services in responsive grid with name, version, state badge (color-coded), health dot (green/yellow/red), dependencies. Supervisor loops sub-section.
+  - Section 2: Execution Stats Grid (4 cards) — Total Executions (running/complete/failed breakdown), Total Steps, Avg Duration (ms), Total Tokens (input + output)
+  - Section 3: Telemetry Overview — 5 metric counters (events, active spans, completed traces, metrics, total spans), recent event types with horizontal bar chart (top 5), slow operations (top 3 by avg duration)
+  - Section 4: Recent Executions Table — ID (truncated), Goal (truncated), Status badge (color-coded: COMPLETED=green, RUNNING=sky, FAILED=rose, CANCELLED=orange, REFLECTING=violet, rest=gray), Steps, Duration, Tokens, Created (relative time). Click to expand row.
+  - Section 5: Architecture Stack — 12 colored blocks showing v8 stack (Control Plane, Telemetry, Orchestration, Agents, Execution Engine, Scheduler, Supervisor, Gateway, Tools, Memory, Kernel, Storage). Green for running services, gray for planned.
+  - Auto-refresh every 5 seconds via useEffect
+  - Loading skeletons for kernel status, stats grid, executions table
+  - Error state with retry button
+  - framer-motion staggered fade-in animations on all sections
+  - Responsive: grid cols adapt to screen size (1/2/3/4/5 cols)
+  - Color scheme: emerald, amber, rose, slate, neutral (no indigo/blue)
+  - TypeScript strict, zero `any` usage
+- Updated `src/app/page.tsx`:
+  - Added `PlatformView` import
+  - Added `"platform": "Platform"` to sectionTitles
+  - Added `case "platform": return <PlatformView />` to renderSection switch
+  - Changed footer from v7.0 to v8.0 and "Agent Operating System" to "Agent Execution Platform"
+- Updated `src/components/dashboard/Sidebar.tsx`:
+  - Imported `Boxes` icon from lucide-react
+  - Added `"platform"` to NavSection type union
+  - Added `{ id: "platform", label: "Platform", icon: Boxes }` to Core nav group after "agent-runtime"
+  - Changed sidebar subtitle from "AI Cloud Kernel" to "Agent Execution Platform"
+- Lint: clean (zero errors, zero warnings)
+
+Stage Summary:
+- Platform dashboard shows kernel status, execution stats, telemetry overview
+- Recent executions table with status badges and expandable row details
+- Architecture stack visualization with 12 platform layers
+- Auto-refresh every 5 seconds with loading skeletons
+- v8.0 branding across footer, sidebar, and dashboard header

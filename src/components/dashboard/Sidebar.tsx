@@ -19,6 +19,7 @@ import {
   Shield,
   Activity,
   Bot,
+  Boxes,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -38,7 +39,8 @@ export type NavSection =
   | "resilience"
   | "playground"
   | "reliability"
-  | "adaptive";
+  | "adaptive"
+  | "platform";
 
 interface SidebarProps {
   activeSection: NavSection;
@@ -57,6 +59,7 @@ const navGroups: {
     items: [
       { id: "overview", label: "Overview", icon: LayoutDashboard },
       { id: "agent-runtime", label: "Agent Runtime", icon: Bot },
+      { id: "platform", label: "Platform", icon: Boxes },
       { id: "providers", label: "Providers", icon: Server },
       { id: "models", label: "Models", icon: Cpu },
       { id: "playground", label: "API Playground", icon: Terminal },
@@ -106,7 +109,7 @@ export function Sidebar({
           <div className="flex flex-col min-w-0">
             <span className="font-bold text-sm tracking-tight">Phoenix</span>
             <span className="text-[10px] text-sidebar-foreground/50 font-medium">
-              AI Cloud Kernel
+              Agent Execution Platform
             </span>
           </div>
         )}

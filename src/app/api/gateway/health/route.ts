@@ -4,6 +4,7 @@
  * Local-only health check with auto-probing, persistent metrics,
  * recovery loop status, confidence scores, traffic control, and cost tracking.
  * v7: Agent OS status, DAG stats, scheduler info, state machine overview.
+ * v8: Platform kernel, execution engine, telemetry integration.
  */
 
 import { NextResponse } from "next/server";
@@ -25,6 +26,9 @@ import {
 } from "@/lib/agent";
 import { getScheduler } from "@/lib/agent";
 import { getSupervisorStatus } from "@/lib/runtime-supervisor";
+import { getKernel } from "@/lib/kernel";
+import { getTelemetryStatus } from "@/lib/telemetry";
+import { getExecutionEngine } from "@/lib/execution";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +36,10 @@ export async function GET() {
   // Trigger background probing and recovery loop on first access
   ensureProvidersProbed();
   startRecoveryLoop();
+
+  // Initialize v8 platform (idempotent)
+  const { ensurePlatformInitialized } = await import("@/lib/platform");
+  await ensurePlatformInitialized();
 
   try {
     const providers = getProviders();
@@ -51,9 +59,9 @@ export async function GET() {
 
     return NextResponse.json({
       status: "healthy",
-      provider: "phoenix-agent-os",
-      version: "7.0.0",
-      architecture: "Agent OS",
+      provider: "phoenix-agent-platform",
+      version: "8.0.0",
+      architecture: "Agent Execution Platform",
       uptime_seconds: Math.floor((Date.now() - getGatewayStartTime()) / 1000),
       providers: providers.map((p) => ({
         name: p.name,
@@ -136,6 +144,23 @@ export async function GET() {
           backoff_active: l.backoffActive,
           jitter_percent: l.jitterPercent,
         })),
+      },
+      platform: {
+        kernel_state: getKernel().getKernelState(),
+        services_running: getKernel().getStatus().runningCount,
+        services_total: getKernel().getStatus().serviceCount,
+        services: getKernel().getStatus().services.map((s) => ({
+          name: s.name,
+          state: s.state,
+          health: s.health?.status ?? "unknown",
+        })),
+        execution: getExecutionEngine().getStats(),
+        telemetry: {
+          total_events: getTelemetryStatus().totalEvents,
+          active_spans: getTelemetryStatus().activeSpans,
+          completed_traces: getTelemetryStatus().completedTraces,
+          metrics_count: getTelemetryStatus().metricsCount,
+        },
       },
     });
   } catch (error) {
