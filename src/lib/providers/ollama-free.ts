@@ -1056,7 +1056,7 @@ export function startRecoveryLoop(): void {
   // SINGLETON GUARD: use supervisor loop registry
   if (state.recovery.active) return;
 
-  // Register the recovery loop with the supervisor (auto-guarded)
+  // Register the recovery loop with the supervisor (auto-guarded, background priority)
   registerLoop(
     "recovery",
     async () => {
@@ -1106,7 +1106,7 @@ export function startRecoveryLoop(): void {
       }
     },
     RECOVERY_LOOP_INTERVAL_MS,
-    { autoRestart: true }
+    { autoRestart: true, priority: "background", jitterPercent: 15 }
   );
 
   startLoop("recovery");

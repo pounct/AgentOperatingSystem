@@ -169,7 +169,7 @@ export class AgentScheduler {
     // Prune stale timestamps from previous runs
     this.pruneStaleTimestamps();
 
-    // Register with supervisor for crash-safe execution
+    // Register with supervisor for crash-safe execution (critical priority)
     const loopName = "scheduler";
     registerLoop(
       loopName,
@@ -184,7 +184,7 @@ export class AgentScheduler {
         }
       },
       500,
-      { autoRestart: true }
+      { autoRestart: true, priority: "critical", jitterPercent: 5 }
     );
     startLoop(loopName);
 

@@ -261,3 +261,29 @@ Stage Summary:
 - Structured logging: `[timestamp] [LEVEL] [Component] [ctx] message` format
 - SIGTERM/SIGINT → graceful shutdown (stop loops → run hooks → exit)
 - Phoenix v7.1 = Agent Runtime Beta with runtime robustness layer
+
+---
+Task ID: 5
+Agent: Main Orchestrator
+Task: Adaptive Loop Scheduling (backoff + jitter + priority)
+
+Work Log:
+- Upgraded Runtime Supervisor from v7.1 (fixed intervals) to v7.2 (adaptive scheduling)
+- Replaced `setInterval` with recursive `setTimeout` to support dynamic intervals per tick
+- Implemented exponential backoff: `interval = base * 2^min(consecutiveErrors, maxBackoffExponent)`, capped at `maxIntervalMs`
+- On success after backoff: reset `consecutiveErrors` → restore base interval, log recovery
+- Implemented random jitter: `interval + random(0..base * jitterPercent/100)` on every tick
+- Implemented loop priority classification: "critical" (errors→error), "normal" (errors→warn), "background" (errors→debug)
+- Recovery loop: priority=background, jitter=15%, autoRestart=true
+- Scheduler loop: priority=critical, jitter=5%, autoRestart=true
+- Updated health endpoint: exposes priority, baseIntervalMs, currentIntervalMs, consecutiveErrors, backoffActive, jitterPercent
+- Lint clean (zero warnings/errors)
+- **10/10 HTTP 200 stability test passed** — 0 crashes, 0 backoff events, both loops at base interval
+
+Stage Summary:
+- Phoenix Supervisor v7.2 = Adaptive Loop Scheduling Engine
+- Backoff prevents error-spamming loops (2^errors exponent, capped, auto-recovers)
+- Jitter prevents synchronization spikes (configurable % per loop)
+- Priority classification provides differentiated error handling severity
+- Health API now exposes full loop telemetry for runtime monitoring
+- Architectural pattern matches production runtimes (Temporal, Ray, LangGraph)

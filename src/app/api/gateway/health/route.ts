@@ -127,9 +127,14 @@ export async function GET() {
         loops: supervisor.loops.map((l) => ({
           name: l.name,
           running: l.running,
+          priority: l.priority,
+          base_interval_ms: l.baseIntervalMs,
+          current_interval_ms: l.currentIntervalMs,
           total_runs: l.totalRuns,
           total_errors: l.totalErrors,
-          interval_ms: l.intervalMs,
+          consecutive_errors: l.consecutiveErrors,
+          backoff_active: l.backoffActive,
+          jitter_percent: l.jitterPercent,
         })),
       },
     });

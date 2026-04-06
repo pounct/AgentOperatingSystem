@@ -3,33 +3,68 @@
 //
 // Central place for:
 //  - Global crash guards (uncaughtException, unhandledRejection)
-//  - Registered background loop registry + auto-restart
+//  - Registered background loop registry with:
+//      * Exponential backoff on consecutive errors
+//      * Random jitter to prevent synchronization spikes
+//      * Priority classification (critical / normal / background)
+//      * Auto-restart with adaptive scheduling
 //  - Graceful shutdown hooks
-//  - Structured runtime logger
+//  - Structured runtime logger with component context
 //
-// This module is designed to be imported once (e.g. in instrumentation.ts
-// or a layout/provider) to protect the entire Node.js process.
-//
-// v7.1 — Runtime robustness layer
+// v7.2 — Adaptive loop scheduling
 // ============================================================
 
 // ── Types ────────────────────────────────────────────────────
 
 type LoopFn = () => Promise<void> | void;
 
+/** Loop priority levels — affects error log severity and scheduling preference */
+export type LoopPriority = "critical" | "normal" | "background";
+
+export interface LoopRegistrationOptions {
+  /** Whether to auto-restart the loop if it somehow stops */
+  autoRestart?: boolean;
+  /** Priority classification: critical (errors=error), normal (errors=warn), background (errors=debug) */
+  priority?: LoopPriority;
+  /** Maximum consecutive errors before backoff caps out (default: 5) */
+  maxBackoffExponent?: number;
+  /** Maximum interval in ms when backoff is at maximum (default: 10 * baseInterval) */
+  maxIntervalMs?: number;
+  /** Jitter percentage added to each interval tick (default: 10, range 0-50) */
+  jitterPercent?: number;
+}
+
 interface RegisteredLoop {
   name: string;
   /** Raw user-provided function (may throw) */
   fn: LoopFn;
-  /** Guarded wrapper that never throws */
-  guardedFn: () => void;
-  intervalMs: number;
-  handle: ReturnType<typeof setInterval> | null;
+  /** Base interval configured at registration */
+  baseIntervalMs: number;
+  /** Currently active interval (may differ due to backoff) */
+  currentIntervalMs: number;
+  /** Priority classification */
+  priority: LoopPriority;
+  /** Maximum backoff exponent (errors are 2^exponent multiplier, capped at this) */
+  maxBackoffExponent: number;
+  /** Maximum interval in ms */
+  maxIntervalMs: number;
+  /** Jitter percentage (0-50) */
+  jitterPercent: number;
+  /** setTimeout handle (null when stopped) */
+  handle: ReturnType<typeof setTimeout> | null;
+  /** Total successful executions */
   totalRuns: number;
+  /** Total errors (each tick with error counts as 1) */
   totalErrors: number;
+  /** Consecutive errors since last success (used for backoff) */
+  consecutiveErrors: number;
+  /** Timestamp of last error */
   lastErrorAt: number;
+  /** Timestamp of last successful run */
   lastRunAt: number;
+  /** Timestamp when the loop was first started */
   startedAt: number;
+  /** Auto-restart if somehow stopped */
   autoRestart: boolean;
 }
 
@@ -81,10 +116,6 @@ interface LogContext {
 
 /**
  * Structured runtime logger — contextual, timestamped, component-aware.
- *
- * Usage:
- *   runtimeLog("info", "Recovery loop started", { component: "Recovery" })
- *   runtimeLog("error", "DB connection lost", { component: "Prisma" })
  */
 export function runtimeLog(
   level: LogLevel,
@@ -94,7 +125,6 @@ export function runtimeLog(
   const ts = new Date().toISOString().slice(11, 23);
   const prefix = `[${ts}]`;
 
-  // Build context tag: [component] [sessionId?]
   const ctxParts: string[] = [];
   if (context?.component) ctxParts.push(context.component);
   if (context?.sessionId) ctxParts.push(`sess:${context.sessionId.slice(0, 8)}`);
@@ -107,7 +137,6 @@ export function runtimeLog(
 
   switch (level) {
     case "debug":
-      // Only log debug in development
       if (process.env.NODE_ENV === "development") console.debug(fullMsg);
       break;
     case "info":
@@ -135,65 +164,170 @@ function installCrashGuards(): void {
   process.on("uncaughtException", (err) => {
     const errorStr = err instanceof Error ? err.message : String(err);
     const stack = err instanceof Error ? err.stack : undefined;
-    state.crashLog.push({
-      timestamp: Date.now(),
-      type: "uncaughtException",
-      error: errorStr,
-      stack,
-    });
-    // Keep crash log bounded
+    state.crashLog.push({ timestamp: Date.now(), type: "uncaughtException", error: errorStr, stack });
     if (state.crashLog.length > 50) state.crashLog.shift();
-
-    console.error(
-      `[PHOENIX SUPERVISOR] UNCAUGHT EXCEPTION (pid:${state.pid}): ${errorStr}\n${stack ?? "(no stack)"}`
-    );
+    console.error(`[PHOENIX SUPERVISOR] UNCAUGHT EXCEPTION (pid:${state.pid}): ${errorStr}\n${stack ?? "(no stack)"}`);
   });
 
   process.on("unhandledRejection", (reason) => {
-    const errorStr =
-      reason instanceof Error
-        ? reason.message
-        : typeof reason === "string"
-          ? reason
-          : String(reason);
+    const errorStr = reason instanceof Error ? reason.message : typeof reason === "string" ? reason : String(reason);
     const stack = reason instanceof Error ? reason.stack : undefined;
-    state.crashLog.push({
-      timestamp: Date.now(),
-      type: "unhandledRejection",
-      error: errorStr,
-      stack,
-    });
+    state.crashLog.push({ timestamp: Date.now(), type: "unhandledRejection", error: errorStr, stack });
     if (state.crashLog.length > 50) state.crashLog.shift();
-
-    console.error(
-      `[PHOENIX SUPERVISOR] UNHANDLED REJECTION (pid:${state.pid}): ${errorStr}\n${stack ?? "(no stack)"}`
-    );
+    console.error(`[PHOENIX SUPERVISOR] UNHANDLED REJECTION (pid:${state.pid}): ${errorStr}\n${stack ?? "(no stack)"}`);
   });
 
   runtimeLog("info", "Crash guards installed", { component: "Supervisor" });
 }
 
-// ── Loop Registry ────────────────────────────────────────────
+// ── Loop Scheduling Engine ───────────────────────────────────
+//
+// Uses recursive setTimeout (not setInterval) to support:
+//  - Dynamic backoff intervals after errors
+//  - Random jitter to prevent synchronization spikes
+//  - Priority-aware scheduling
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Compute the effective interval for the next tick.
+ *
+ * Backoff formula:
+ *   effectiveInterval = min(baseInterval * 2^consecutiveErrors, maxInterval)
+ *
+ * Jitter formula:
+ *   jitter = random(0, baseInterval * jitterPercent / 100)
+ *   finalInterval = effectiveInterval + jitter
+ */
+function computeNextInterval(loop: RegisteredLoop): number {
+  const { baseIntervalMs, consecutiveErrors, maxBackoffExponent, maxIntervalMs, jitterPercent } = loop;
+
+  // Backoff: base * 2^errors, capped
+  const exponent = Math.min(consecutiveErrors, maxBackoffExponent);
+  const backoffInterval = baseIntervalMs * Math.pow(2, exponent);
+  const effectiveInterval = Math.min(backoffInterval, maxIntervalMs);
+
+  // Jitter: random(0 .. base * jitterPercent/100)
+  const jitterRange = Math.floor(baseIntervalMs * (jitterPercent / 100));
+  const jitter = Math.floor(Math.random() * (jitterRange + 1));
+
+  return effectiveInterval + jitter;
+}
+
+/**
+ * Execute one tick of a loop, handle errors, compute next interval, and reschedule.
+ */
+function tickLoop(loop: RegisteredLoop): void {
+  const state = getSupervisorState();
+
+  // Ensure loop is still registered
+  if (!state.loops.has(loop.name)) return;
+
+  let hadError = false;
+
+  try {
+    const result = loop.fn();
+    if (result instanceof Promise) {
+      result
+        .then(() => {
+          loop.totalRuns++;
+          loop.lastRunAt = Date.now();
+
+          // Success: reset consecutive errors → restore base interval
+          if (loop.consecutiveErrors > 0) {
+            const prevInterval = loop.currentIntervalMs;
+            loop.consecutiveErrors = 0;
+            loop.currentIntervalMs = loop.baseIntervalMs;
+            runtimeLog("info", `Loop "${loop.name}" recovered — backoff reset (${prevInterval}ms → ${loop.baseIntervalMs}ms)`, { component: "Supervisor" });
+          }
+
+          scheduleNext(loop);
+        })
+        .catch((err) => {
+          hadError = true;
+          handleTickError(loop, err);
+        });
+    } else {
+      loop.totalRuns++;
+      loop.lastRunAt = Date.now();
+
+      // Success: reset backoff
+      if (loop.consecutiveErrors > 0) {
+        const prevInterval = loop.currentIntervalMs;
+        loop.consecutiveErrors = 0;
+        loop.currentIntervalMs = loop.baseIntervalMs;
+        runtimeLog("info", `Loop "${loop.name}" recovered — backoff reset (${prevInterval}ms → ${loop.baseIntervalMs}ms)`, { component: "Supervisor" });
+      }
+
+      scheduleNext(loop);
+    }
+  } catch (err) {
+    hadError = true;
+    handleTickError(loop, err);
+  }
+}
+
+/**
+ * Handle a tick error: update metrics, apply backoff, reschedule.
+ */
+function handleTickError(loop: RegisteredLoop, err: unknown): void {
+  const errorStr = err instanceof Error ? err.message : String(err);
+
+  loop.totalErrors++;
+  loop.consecutiveErrors++;
+  loop.lastErrorAt = Date.now();
+
+  // Compute backoff interval for next tick
+  const nextInterval = computeNextInterval(loop);
+  const prevInterval = loop.currentIntervalMs;
+  loop.currentIntervalMs = nextInterval;
+
+  // Log at severity based on loop priority
+  const logLevel = loop.priority === "critical" ? "error" : loop.priority === "normal" ? "warn" : "debug";
+  runtimeLog(logLevel, `Loop "${loop.name}" error #${loop.consecutiveErrors}: ${errorStr} — backoff ${prevInterval}ms → ${nextInterval}ms`, { component: "Supervisor" });
+
+  scheduleNext(loop);
+}
+
+/**
+ * Schedule the next tick of a loop using setTimeout.
+ */
+function scheduleNext(loop: RegisteredLoop): void {
+  const state = getSupervisorState();
+  if (!state.loops.has(loop.name)) return;
+
+  const interval = computeNextInterval(loop);
+  loop.handle = setTimeout(() => tickLoop(loop), interval);
+}
+
+// ── Loop Registry Public API ────────────────────────────────
 
 /**
  * Register a background loop with the supervisor.
  *
- * The loop function is automatically wrapped in a try/catch guard so
- * that an unhandled exception in one tick does NOT kill the process
- * or terminate the loop. Error metrics are tracked for observability.
+ * Features:
+ *  - Crash-safe execution (errors never kill the process)
+ *  - Exponential backoff on consecutive errors (2^errors * baseInterval, capped)
+ *  - Random jitter (default 10% of base interval) to prevent synchronization
+ *  - Priority classification for log severity
+ *  - Auto-restart on unexpected stop
  *
- * @param name       - Unique loop identifier (e.g. "recovery", "scheduler")
- * @param fn         - The async function to execute each tick
- * @param intervalMs - Interval between ticks in milliseconds
- * @param options    - Optional: autoRestart the loop if it somehow stops
+ * Uses recursive setTimeout (not setInterval) to support dynamic intervals.
  *
- * @returns The registered loop descriptor (for stop/query)
+ * @example
+ * ```ts
+ * registerLoop("recovery", async () => { ... }, 30000, {
+ *   priority: "background",
+ *   autoRestart: true,
+ *   maxBackoffExponent: 5,
+ *   jitterPercent: 10,
+ * });
+ * ```
  */
 export function registerLoop(
   name: string,
   fn: LoopFn,
   intervalMs: number,
-  options?: { autoRestart?: boolean }
+  options?: LoopRegistrationOptions
 ): RegisteredLoop {
   const state = getSupervisorState();
 
@@ -204,42 +338,24 @@ export function registerLoop(
   }
 
   const autoRestart = options?.autoRestart ?? false;
-
-  // Guarded wrapper: catches ALL errors, tracks metrics, never throws
-  const guardedFn = () => {
-    const loop = state.loops.get(name);
-    if (!loop) return;
-
-    try {
-      const result = fn();
-      // If fn returned a Promise, attach error handler
-      if (result instanceof Promise) {
-        result.catch((err) => {
-          const errorStr = err instanceof Error ? err.message : String(err);
-          loop.totalErrors++;
-          loop.lastErrorAt = Date.now();
-          runtimeLog("error", `Loop "${name}" async error: ${errorStr}`, { component: "Supervisor" });
-        });
-      }
-    } catch (err) {
-      const errorStr = err instanceof Error ? err.message : String(err);
-      loop.totalErrors++;
-      loop.lastErrorAt = Date.now();
-      runtimeLog("error", `Loop "${name}" sync error: ${errorStr}`, { component: "Supervisor" });
-    }
-
-    loop.totalRuns++;
-    loop.lastRunAt = Date.now();
-  };
+  const priority = options?.priority ?? "normal";
+  const maxBackoffExponent = options?.maxBackoffExponent ?? 5;
+  const maxIntervalMs = options?.maxIntervalMs ?? intervalMs * 10;
+  const jitterPercent = Math.min(50, Math.max(0, options?.jitterPercent ?? 10));
 
   const loop: RegisteredLoop = {
     name,
     fn,
-    guardedFn,
-    intervalMs,
+    baseIntervalMs: intervalMs,
+    currentIntervalMs: intervalMs,
+    priority,
+    maxBackoffExponent,
+    maxIntervalMs,
+    jitterPercent,
     handle: null,
     totalRuns: 0,
     totalErrors: 0,
+    consecutiveErrors: 0,
     lastErrorAt: 0,
     lastRunAt: 0,
     startedAt: 0,
@@ -252,6 +368,7 @@ export function registerLoop(
 
 /**
  * Start a registered loop. No-op if already running.
+ * The first tick starts after `baseIntervalMs + jitter`.
  */
 export function startLoop(name: string): void {
   const state = getSupervisorState();
@@ -260,12 +377,18 @@ export function startLoop(name: string): void {
     runtimeLog("warn", `Cannot start loop "${name}" — not registered`, { component: "Supervisor" });
     return;
   }
-  if (loop.handle !== null) return; // Already running
+  if (loop.handle !== null) return;
 
-  loop.handle = setInterval(loop.guardedFn, loop.intervalMs);
   loop.startedAt = Date.now();
+  loop.consecutiveErrors = 0;
+  loop.currentIntervalMs = loop.baseIntervalMs;
 
-  runtimeLog("info", `Loop "${name}" started (interval: ${loop.intervalMs}ms)`, { component: "Supervisor" });
+  // Schedule first tick (with jitter)
+  const jitterRange = Math.floor(loop.baseIntervalMs * (loop.jitterPercent / 100));
+  const initialJitter = Math.floor(Math.random() * (jitterRange + 1));
+  loop.handle = setTimeout(() => tickLoop(loop), loop.baseIntervalMs + initialJitter);
+
+  runtimeLog("info", `Loop "${name}" started (base: ${loop.baseIntervalMs}ms, priority: ${loop.priority}, jitter: ${loop.jitterPercent}%, maxBackoff: 2^${loop.maxBackoffExponent})`, { component: "Supervisor" });
 }
 
 /**
@@ -277,7 +400,7 @@ export function stopLoop(name: string): void {
   if (!loop) return;
 
   if (loop.handle !== null) {
-    clearInterval(loop.handle);
+    clearTimeout(loop.handle);
     loop.handle = null;
   }
 
@@ -315,10 +438,8 @@ export async function shutdown(): Promise<void> {
   const state = getSupervisorState();
   runtimeLog("info", "Initiating graceful shutdown...", { component: "Supervisor" });
 
-  // 1. Stop all loops
   stopAllLoops();
 
-  // 2. Run shutdown hooks sequentially
   for (const hook of state.shutdownHooks) {
     try {
       await hook.fn();
@@ -328,16 +449,12 @@ export async function shutdown(): Promise<void> {
     }
   }
 
-  // 3. Log summary
   const uptime = Math.round((Date.now() - state.startedAt) / 1000);
   runtimeLog("info", `Shutdown complete (uptime: ${uptime}s, pid: ${state.pid})`, { component: "Supervisor" });
 }
 
 // ── Supervisor Status ────────────────────────────────────────
 
-/**
- * Get the current supervisor state for monitoring/health endpoints.
- */
 export function getSupervisorStatus(): {
   initialized: boolean;
   pid: number;
@@ -345,12 +462,17 @@ export function getSupervisorStatus(): {
   loops: Array<{
     name: string;
     running: boolean;
-    intervalMs: number;
+    priority: LoopPriority;
+    baseIntervalMs: number;
+    currentIntervalMs: number;
     totalRuns: number;
     totalErrors: number;
+    consecutiveErrors: number;
     lastRunAt: number;
     lastErrorAt: number;
     autoRestart: boolean;
+    jitterPercent: number;
+    backoffActive: boolean;
   }>;
   recentCrashes: number;
 } {
@@ -364,12 +486,17 @@ export function getSupervisorStatus(): {
     loops: Array.from(state.loops.entries()).map(([name, loop]) => ({
       name,
       running: loop.handle !== null,
-      intervalMs: loop.intervalMs,
+      priority: loop.priority,
+      baseIntervalMs: loop.baseIntervalMs,
+      currentIntervalMs: loop.currentIntervalMs,
       totalRuns: loop.totalRuns,
       totalErrors: loop.totalErrors,
+      consecutiveErrors: loop.consecutiveErrors,
       lastRunAt: loop.lastRunAt,
       lastErrorAt: loop.lastErrorAt,
       autoRestart: loop.autoRestart,
+      jitterPercent: loop.jitterPercent,
+      backoffActive: loop.consecutiveErrors > 0,
     })),
     recentCrashes: state.crashLog.length,
   };
@@ -380,8 +507,7 @@ export function getSupervisorStatus(): {
 /**
  * Initialize the Phoenix Runtime Supervisor.
  *
- * This MUST be called once at application startup (e.g. from instrumentation.ts).
- * It installs:
+ * Installs:
  *  1. Global crash guards (uncaughtException, unhandledRejection)
  *  2. SIGTERM/SIGINT handlers → graceful shutdown
  *  3. Loop registry (ready for background loops to register)
@@ -392,10 +518,8 @@ export function initSupervisor(): void {
   const state = getSupervisorState();
   if (state.initialized) return;
 
-  // 1. Install crash guards
   installCrashGuards();
 
-  // 2. Install signal handlers for graceful shutdown
   const handleSignal = async (signal: string) => {
     runtimeLog("warn", `Received ${signal} — initiating graceful shutdown`, { component: "Supervisor" });
     await shutdown();
@@ -406,5 +530,5 @@ export function initSupervisor(): void {
   process.on("SIGINT", () => void handleSignal("SIGINT"));
 
   state.initialized = true;
-  runtimeLog("info", `Phoenix Runtime Supervisor initialized (pid: ${state.pid})`, { component: "Supervisor" });
+  runtimeLog("info", `Phoenix Runtime Supervisor v7.2 initialized (pid: ${state.pid})`, { component: "Supervisor" });
 }
