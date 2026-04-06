@@ -245,3 +245,42 @@ Stage Summary:
 - Vercel Free correctly detected as ALIVE (1/3 providers up instead of 0/3)
 - Process-level error handlers prevent silent crashes
 - Recovery loop has concurrent probe guard
+---
+Task ID: 1
+Agent: Main Agent
+Task: Phoenix v4.2 — Traffic Control (Request Queue + Probe Jitter)
+
+Work Log:
+- Diagnosed that HALF_OPEN circuit breaker state was already fully implemented in v4.1 (OPEN → HALF_OPEN → CLOSED/OPEN transitions with recovery probe)
+- **UPGRADE #1: Request Queue (Semaphore-based concurrency limiter)**
+  - Implemented `Semaphore` class with FIFO queue, acquire/release pattern
+  - Max concurrency = 5 parallel outbound requests
+  - `withQueue<T>(fn)` wrapper runs any async function through the queue
+  - Queue stats tracked: active, queued, totalProcessed, totalQueued, peakQueue
+  - Recovery loop probes now run through the request queue
+- **UPGRADE #2: Probe Jitter (Thundering herd prevention)**
+  - Added PROBE_JITTER_MS = 5000ms constant
+  - Recovery loop applies base jitter: `random(0-5000)ms` before probing
+  - Per-provider jitter: additional `random(0-1000)ms` stagger between probes
+  - Recovery state now tracks `jitterMs` (last cycle's jitter)
+- Updated types.ts: RecoveryState.jitterMs field, new RequestQueueStats interface
+- Updated ollama-free.ts: Semaphore class, withQueue(), getQueueStats(), jitter in recovery loop
+- Updated index.ts: exported withQueue, getQueueStats, MAX_CONCURRENT_REQUESTS, PROBE_JITTER_MS, RequestQueueStats
+- Updated health API route: version 4.2.0, request_queue + jitter_ms in response
+- Updated providers/status API route: request_queue + jitter_ms in response
+- Updated phoenix-api.ts: HealthResponse.request_queue, ProvidersStatusResponse.request_queue + jitter_ms
+- Updated Overview.tsx: new "Traffic Control" card showing queue utilization, processed count, jitter, concurrency
+- Updated ResilienceEngine.tsx: expanded Recovery Loop card with queue stats grid (max, active, queued, processed, peak) + jitter display
+- Updated page.tsx: footer v4.2 "Traffic Control"
+- Fixed Semaphore class ordering (must be defined before getGlobalState() uses it)
+- Lint passes clean, zero errors
+- Stability test: 10/10 HTTP 200, zero failures, 4-5ms latency
+
+Stage Summary:
+- Phoenix Gateway upgraded from v4.1 → v4.2 (traffic control)
+- Request queue prevents burst traffic from overwhelming free providers (max 5 concurrent)
+- Probe jitter eliminates thundering herd pattern (30s + random 0-5s per cycle + 0-1s per provider)
+- HALF_OPEN circuit breaker confirmed already working (was implemented in v4.0)
+- All v4.2 metrics exposed via API: queue stats, jitter tracking
+- Dashboard shows real-time traffic control metrics in Overview and ResilienceEngine
+- Architecture now includes all 3 critical production patterns: circuit breaker, request queue, jitter

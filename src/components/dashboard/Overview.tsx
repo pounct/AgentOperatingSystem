@@ -9,7 +9,7 @@ import {
   Server, Cpu, BarChart3, Wallet, Activity,
   CheckCircle, XCircle, Clock, ArrowUpRight,
   ArrowDownRight, Zap, TrendingUp, Shield, RefreshCw,
-  Timer, RotateCcw, Heart, AlertTriangle
+  Timer, RotateCcw, Heart, AlertTriangle, Layers, Shuffle
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -48,7 +48,15 @@ export function Overview({ apiKey }: OverviewProps) {
   const avgLatency = gatewayMetrics?.avg_latency_ms ?? 0;
   const recoveryActive = gatewayMetrics?.recovery_loop?.active ?? false;
   const providersRecovered = gatewayMetrics?.recovery_loop?.open_providers_recovered ?? 0;
+  const recoveryJitter = gatewayMetrics?.recovery_loop?.jitter_ms ?? 0;
   const uptimeSeconds = health?.uptime_seconds ?? 0;
+
+  // v4.2 Traffic control metrics
+  const queue = gatewayMetrics?.request_queue;
+  const queueActive = queue?.activeRequests ?? 0;
+  const queueQueued = queue?.queuedRequests ?? 0;
+  const queueProcessed = queue?.totalProcessed ?? 0;
+  const queueMax = queue?.maxConcurrency ?? 5;
 
   const totalProviders = providersVM.totalCount;
   const availableProviders = providersVM.availableCount;
@@ -302,7 +310,7 @@ export function Overview({ apiKey }: OverviewProps) {
       </div>
 
       {/* Quick Stats Row */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {/* Gateway Status */}
         <motion.div variants={item}>
           <Card className="h-full">
@@ -466,6 +474,51 @@ export function Overview({ apiKey }: OverviewProps) {
                       {openCircuits > 0 ? `${openCircuits} provider(s) down` : "None"}
                     </span>
                   </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </motion.div>
+
+        {/* v4.2 Traffic Control */}
+        <motion.div variants={item}>
+          <Card className="h-full">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Layers className="h-4 w-4" />
+                Traffic Control
+                <Badge variant="outline" className="text-[9px] font-normal">v4.2</Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Queue</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-medium tabular-nums">
+                      {queueActive}/{queueMax}
+                    </span>
+                    {queueQueued > 0 && (
+                      <Badge variant="secondary" className="text-[9px] px-1 py-0">
+                        +{queueQueued}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Processed</span>
+                  <span className="text-sm font-medium tabular-nums">{queueProcessed}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Probe Jitter</span>
+                  <div className="flex items-center gap-1.5">
+                    <Shuffle className="h-3 w-3 text-muted-foreground" />
+                    <span className="text-sm font-medium tabular-nums">{recoveryJitter}ms</span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Concurrency</span>
+                  <span className="text-sm font-medium tabular-nums">max {queueMax}</span>
                 </div>
               </div>
             </CardContent>

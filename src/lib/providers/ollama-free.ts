@@ -1,14 +1,19 @@
 /**
- * Phoenix Provider Adapter — OllamaFreeAPI v4
+ * Phoenix Provider Adapter — OllamaFreeAPI v4.2
  *
  * Abstracts the OllamaFreeAPI provider behind a unified interface.
  * Handles: circuit breaker (full state machine), confidence scoring,
  * health caching, model routing, retry with fallback, tier routing,
- * background recovery loop.
+ * background recovery loop, request queue, probe jitter.
  *
  * Architecture:
  *   Gateway = providers abstraction only
  *   Phoenix = orchestration brain
+ *
+ * v4.2 Traffic Control Additions:
+ *   - Request Queue: semaphore-based concurrency limiter (max 5 parallel)
+ *   - Probe Jitter: randomized recovery probe delay (avoid thundering herd)
+ *   - Queue Stats: real-time concurrency, queued, throughput metrics
  *
  * v4 Production-Grade Features:
  *   - FULL circuit breaker state machine: CLOSED ↔ OPEN ↔ HALF_OPEN
@@ -36,6 +41,8 @@ export const MAX_RETRY_ATTEMPTS = 3;
 export const BACKOFF_BASE_MS = 100;
 export const RECOVERY_LOOP_INTERVAL_MS = 30000;
 export const MAX_RECENT_LATENCIES = 20;
+export const MAX_CONCURRENT_REQUESTS = 5;
+export const PROBE_JITTER_MS = 5000;
 
 /** Tier priority — lower = higher priority (free first) */
 export const TIER_PRIORITY: Record<ProviderTier, number> = {
@@ -62,6 +69,16 @@ interface RecoveryState {
   lastRunAt: number;
   providersRecovered: number;
   totalAttempts: number;
+  jitterMs: number;
+}
+
+interface RequestQueueStats {
+  maxConcurrency: number;
+  activeRequests: number;
+  queuedRequests: number;
+  totalProcessed: number;
+  totalQueued: number;
+  peakQueue: number;
 }
 
 interface PhoenixGlobalState {
@@ -78,6 +95,54 @@ interface PhoenixGlobalState {
   probeRunning: boolean;
   recovery: RecoveryState;
   recoveryTimer: ReturnType<typeof setInterval> | null;
+  requestQueue: {
+    semaphore: Semaphore;
+    stats: RequestQueueStats;
+  };
+}
+
+// ============================================================
+// Semaphore — Request Queue Concurrency Limiter (v4.2)
+//
+// Prevents burst traffic from overwhelming free providers.
+// max_concurrency = 5: at most 5 outbound requests simultaneously.
+// Overflow requests are queued and dispatched in FIFO order.
+// ============================================================
+
+class Semaphore {
+  private _queue: Array<() => void> = [];
+  private _running = 0;
+
+  constructor(private _max: number) {}
+
+  get max(): number {
+    return this._max;
+  }
+
+  get running(): number {
+    return this._running;
+  }
+
+  get queued(): number {
+    return this._queue.length;
+  }
+
+  async acquire(): Promise<void> {
+    if (this._running < this._max) {
+      this._running++;
+      return;
+    }
+    return new Promise<void>((resolve) => this._queue.push(resolve));
+  }
+
+  release(): void {
+    this._running--;
+    if (this._queue.length > 0) {
+      this._running++;
+      const next = this._queue.shift()!;
+      next();
+    }
+  }
 }
 
 function createDefaultConfidence(): ConfidenceScore {
@@ -180,10 +245,21 @@ function getGlobalState(): PhoenixGlobalState {
         totalAttempts: 0,
       },
       recoveryTimer: null,
+      requestQueue: {
+        semaphore: new Semaphore(MAX_CONCURRENT_REQUESTS),
+        stats: {
+          maxConcurrency: MAX_CONCURRENT_REQUESTS,
+          activeRequests: 0,
+          queuedRequests: 0,
+          totalProcessed: 0,
+          totalQueued: 0,
+          peakQueue: 0,
+        },
+      },
     };
     // Install process-level error handlers (once per process lifetime)
     installProcessHandlers();
-    console.log("[PHOENIX v4.1] Global state initialized (fresh start, pid: " + process.pid + ")");
+    console.log("[PHOENIX v4.2] Global state initialized (fresh start, pid: " + process.pid + ")");
   }
   return (globalThis as Record<string, PhoenixGlobalState>).__phoenix;
 }
@@ -760,13 +836,58 @@ export async function ensureProvidersProbed(): Promise<void> {
 }
 
 // ============================================================
-// Background Health Recovery Loop (v4.1 — CRASH-FIX)
+// withQueue — Run function through request queue (v4.2)
+//
+// Runs a function through the request queue (concurrency-limited).
+// Returns the function result.
+// ============================================================
+
+/**
+ * Run a function through the request queue (concurrency-limited).
+ * Returns the function result.
+ */
+export async function withQueue<T>(fn: () => Promise<T>): Promise<T> {
+  const state = getGlobalState();
+  const sem = state.requestQueue.semaphore;
+  const stats = state.requestQueue.stats;
+
+  // Track queued
+  const isQueued = sem.queued > 0 || sem.running >= sem.max;
+  if (isQueued) {
+    stats.totalQueued++;
+    stats.queuedRequests = sem.queued;
+    if (sem.queued > stats.peakQueue) {
+      stats.peakQueue = sem.queued;
+    }
+  }
+
+  await sem.acquire();
+  stats.activeRequests = sem.running;
+
+  try {
+    const result = await fn();
+    stats.totalProcessed++;
+    return result;
+  } finally {
+    sem.release();
+    stats.activeRequests = sem.running;
+  }
+}
+
+/** Get request queue statistics */
+export function getQueueStats(): RequestQueueStats {
+  return { ...getGlobalState().requestQueue.stats };
+}
+
+// ============================================================
+// Background Health Recovery Loop (v4.2 — jitter + queue)
 //
 // v4.1 FIX: Timer lives on globalThis, not module-level.
-// Module-level variables RESET on every Next.js hot reload,
-// but the old setInterval keeps running → multiple loops → crash.
+// v4.2 UPGRADE: Probe jitter to avoid thundering herd.
+//   Base interval: 30s + random(0-5000ms)
+//   Each provider probe is delayed by random jitter.
+//   Recovery probes run through the request queue.
 //
-// Solution: store timer ref in globalThis alongside all other state.
 // startRecoveryLoop() is idempotent — safe to call after hot reload.
 // ============================================================
 
@@ -790,6 +911,7 @@ function installProcessHandlers() {
 /**
  * Start the background health recovery loop.
  * CRITICAL: Timer ref stored on globalThis — survives hot reloads.
+ * v4.2: Uses probe jitter to avoid thundering herd.
  * Safe to call multiple times (idempotent).
  */
 export function startRecoveryLoop(): void {
@@ -820,14 +942,26 @@ export function startRecoveryLoop(): void {
     state.recovery.totalAttempts++;
     state.recovery.lastRunAt = Date.now();
 
-    console.log(`[RECOVERY] Probing ${targets.length} provider(s): ${targets.map((t) => t.name).join(", ")}`);
+    // v4.2: Compute jitter for this cycle
+    const jitter = Math.floor(Math.random() * PROBE_JITTER_MS);
+    state.recovery.jitterMs = jitter;
+
+    console.log(`[RECOVERY] Probing ${targets.length} provider(s) (jitter: +${jitter}ms): ${targets.map((t) => t.name).join(", ")}`);
+
+    // v4.2: Apply base jitter before starting probes
+    await new Promise((resolve) => setTimeout(resolve, jitter));
 
     for (const p of targets) {
+      // v4.2: Per-provider jitter to stagger probes
+      const perProviderJitter = Math.floor(Math.random() * 1000);
+      await new Promise((resolve) => setTimeout(resolve, perProviderJitter));
+
       // Force circuit transition check before probing
       updateCircuitBreaker(p);
 
       try {
-        const alive = await probeProvider(p);
+        // v4.2: Run probe through request queue
+        const alive = await withQueue(() => probeProvider(p));
         if (alive && p.circuitState === "half_open") {
           state.recovery.providersRecovered++;
           console.log(`[RECOVERY] ${p.name} recovered! (total: ${state.recovery.providersRecovered})`);
@@ -839,7 +973,7 @@ export function startRecoveryLoop(): void {
   }, RECOVERY_LOOP_INTERVAL_MS);
 
   state.recovery.active = true;
-  console.log(`[PHOENIX v4.1] Recovery loop started (interval: ${RECOVERY_LOOP_INTERVAL_MS}ms, timer ref on globalThis)`);
+  console.log(`[PHOENIX v4.2] Recovery loop started (interval: ${RECOVERY_LOOP_INTERVAL_MS}ms, jitter: 0-${PROBE_JITTER_MS}ms, queue: max ${MAX_CONCURRENT_REQUESTS})`);
 }
 
 /**
@@ -858,7 +992,7 @@ export function stopRecoveryLoop(): void {
     clearInterval(state.recoveryTimer);
     state.recoveryTimer = null;
     state.recovery.active = false;
-    console.log("[PHOENIX v4.1] Recovery loop stopped");
+    console.log("[PHOENIX v4.2] Recovery loop stopped");
   }
 }
 

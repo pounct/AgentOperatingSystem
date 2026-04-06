@@ -1,9 +1,14 @@
 /**
- * Phoenix Provider Adapter — Index v4
+ * Phoenix Provider Adapter — Index v4.2
  *
  * Central export point for all provider adapters.
  * Currently: OllamaFreeAPI only.
  * Future: OpenRouter, Local Ollama, vLLM, etc.
+ *
+ * v4.2 Traffic Control Exports:
+ *   - Request queue (semaphore-based concurrency limiter)
+ *   - Probe jitter (thundering herd prevention)
+ *   - Queue stats (real-time concurrency metrics)
  *
  * v4 Exports:
  *   - Full circuit breaker state machine (CLOSED ↔ OPEN ↔ HALF_OPEN)
@@ -33,6 +38,8 @@ export {
   BACKOFF_BASE_MS,
   RECOVERY_LOOP_INTERVAL_MS,
   MAX_RECENT_LATENCIES,
+  MAX_CONCURRENT_REQUESTS,
+  PROBE_JITTER_MS,
   TIER_PRIORITY,
 
   // Static model registry
@@ -57,6 +64,10 @@ export {
   startRecoveryLoop,
   stopRecoveryLoop,
   getRecoveryState,
+
+  // Request queue / traffic control (v4.2)
+  withQueue,
+  getQueueStats,
 
   // Model routing
   selectModelForTask,
@@ -94,4 +105,5 @@ export type {
   HealthCacheStats,
   RequestMetrics,
   RecoveryState,
+  RequestQueueStats,
 } from "./types";

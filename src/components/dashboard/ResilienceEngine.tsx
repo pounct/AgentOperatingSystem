@@ -35,10 +35,13 @@ import {
   Timer,
   GitCompare,
   AlertTriangle,
+  Layers,
+  Shuffle,
 } from "lucide-react";
 import { TraceReplay } from "./TraceReplay";
 import { ScenarioComparison } from "./ScenarioComparison";
 import type { ProvidersStatusResponse, HealthResponse } from "@/lib/phoenix-api";
+import { cn } from "@/lib/utils";
 
 // Types from real gateway
 interface RealProviderData {
@@ -113,6 +116,7 @@ export function ResilienceEngine() {
   const providers: RealProviderData[] = providersData?.providers || [];
   const fallbackChain = providersData?.fallback_chain || [];
   const recoveryState = providersData?.recovery;
+  const queueState = providersData?.request_queue;
   const metricsState = providersData?.metrics;
 
   // Circuit breaker counts
@@ -139,6 +143,7 @@ export function ResilienceEngine() {
   if (halfOpenCount > 0) issues.push(`${halfOpenCount} provider(s) in HALF_OPEN recovery`);
   if (!recoveryState?.active) issues.push('Background recovery loop is not active');
   if (providers.every(p => !p.available)) issues.push('All providers are currently unavailable');
+  if ((queueState?.peakQueue ?? 0) > 10) issues.push(`Queue peak depth: ${queueState?.peakQueue}`);
 
   // Cascade simulation using real provider names
   const runCascadeSimulation = async () => {
@@ -708,19 +713,26 @@ export function ResilienceEngine() {
             })}
           </div>
 
-          {/* Recovery Loop Status */}
+          {/* Recovery Loop & Traffic Control (v4.2) */}
           <Card>
             <CardHeader>
-              <CardTitle className="text-lg flex items-center gap-2">
-                <RotateCcw className="h-5 w-5" />
-                Background Recovery Loop
-              </CardTitle>
-              <CardDescription>
-                Auto-probes OPEN providers every 30s for faster recovery
-              </CardDescription>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-lg flex items-center gap-2">
+                    <RotateCcw className="h-5 w-5" />
+                    Recovery Loop & Traffic Control
+                  </CardTitle>
+                  <CardDescription>
+                    Auto-probes OPEN providers with jitter, request queue limits concurrency
+                  </CardDescription>
+                </div>
+                <Badge variant="outline" className="text-[10px]">v4.2</Badge>
+              </div>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              {/* Recovery Loop Stats */}
+              <p className="text-xs font-medium text-muted-foreground mb-3 uppercase tracking-wider">Recovery Loop</p>
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
                 <div className="text-center">
                   <p className="text-2xl font-bold flex items-center justify-center gap-2">
                     {recoveryState?.active ? (
@@ -732,7 +744,7 @@ export function ResilienceEngine() {
                   <p className="text-xs text-muted-foreground mt-1">Status</p>
                 </div>
                 <div className="text-center">
-                  <p className="text-2xl font-bold">{recoveryState?.interval_ms ?? 0 / 1000}s</p>
+                  <p className="text-2xl font-bold">{(recoveryState?.interval_ms ?? 30000) / 1000}s</p>
                   <p className="text-xs text-muted-foreground mt-1">Interval</p>
                 </div>
                 <div className="text-center">
@@ -741,7 +753,44 @@ export function ResilienceEngine() {
                 </div>
                 <div className="text-center">
                   <p className="text-2xl font-bold">{recoveryState?.total_attempts ?? 0}</p>
-                  <p className="text-xs text-muted-foreground mt-1">Total Attempts</p>
+                  <p className="text-xs text-muted-foreground mt-1">Attempts</p>
+                </div>
+                <div className="text-center">
+                  <div className="flex items-center justify-center gap-1.5">
+                    <Shuffle className="h-4 w-4 text-muted-foreground" />
+                    <p className="text-2xl font-bold">{recoveryState?.jitter_ms ?? 0}<span className="text-sm font-normal">ms</span></p>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1">Last Jitter</p>
+                </div>
+              </div>
+
+              {/* Request Queue Stats (v4.2) */}
+              <p className="text-xs font-medium text-muted-foreground mb-3 uppercase tracking-wider flex items-center gap-1.5">
+                <Layers className="h-3.5 w-3.5" />
+                Request Queue
+              </p>
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                <div className="text-center">
+                  <p className="text-2xl font-bold">{queueState?.maxConcurrency ?? 5}</p>
+                  <p className="text-xs text-muted-foreground mt-1">Max Concurrent</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-2xl font-bold">{queueState?.activeRequests ?? 0}</p>
+                  <p className="text-xs text-muted-foreground mt-1">Active</p>
+                </div>
+                <div className="text-center">
+                  <p className={cn("text-2xl font-bold", (queueState?.queuedRequests ?? 0) > 0 ? "text-yellow-500" : "")}>
+                    {queueState?.queuedRequests ?? 0}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">Queued</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-2xl font-bold text-green-500">{queueState?.totalProcessed ?? 0}</p>
+                  <p className="text-xs text-muted-foreground mt-1">Processed</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-2xl font-bold">{queueState?.peakQueue ?? 0}</p>
+                  <p className="text-xs text-muted-foreground mt-1">Peak Queue</p>
                 </div>
               </div>
             </CardContent>

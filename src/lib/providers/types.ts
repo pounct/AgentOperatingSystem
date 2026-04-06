@@ -1,8 +1,12 @@
 /**
- * Phoenix Provider Adapter Layer — Unified Types v4
+ * Phoenix Provider Adapter Layer — Unified Types v4.2
  *
  * Architecture:
  *   Gateway (provider abstraction only) → Phoenix (orchestration brain) → UI
+ *
+ * v4.2 Traffic Control Additions:
+ *   - RequestQueueStats: concurrency limiter metrics
+ *   - RecoveryState: now includes jitter tracking
  *
  * v4 Additions:
  *   - ProviderTier: free/cheap/premium/local routing
@@ -267,4 +271,25 @@ export interface RecoveryState {
   providersRecovered: number;
   /** Total recovery attempts */
   totalAttempts: number;
+  /** Last probe jitter delay in ms (0-5000) */
+  jitterMs: number;
+}
+
+// ============================================================
+// Request Queue Types (v4.2 — Traffic Control)
+// ============================================================
+
+export interface RequestQueueStats {
+  /** Maximum concurrent requests */
+  maxConcurrency: number;
+  /** Currently active (in-flight) requests */
+  activeRequests: number;
+  /** Currently queued (waiting) requests */
+  queuedRequests: number;
+  /** Total requests processed through the queue */
+  totalProcessed: number;
+  /** Total requests that had to wait in queue */
+  totalQueued: number;
+  /** Peak queue depth ever observed */
+  peakQueue: number;
 }

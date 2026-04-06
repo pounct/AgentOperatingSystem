@@ -2,8 +2,8 @@
  * GET /api/gateway/health
  *
  * Local-only health check with auto-probing, persistent metrics,
- * recovery loop status, and confidence scores.
- * v4: tier system, confidence scoring, background recovery.
+ * recovery loop status, confidence scores, and traffic control.
+ * v4.2: request queue stats, probe jitter, traffic control metrics.
  */
 
 import { NextResponse } from "next/server";
@@ -16,6 +16,7 @@ import {
   ensureProvidersProbed,
   startRecoveryLoop,
   getRecoveryState,
+  getQueueStats,
 } from "@/lib/providers";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +38,7 @@ export async function GET() {
     return NextResponse.json({
       status: "healthy",
       provider: "phoenix-gateway",
-      version: "4.1.0",
+      version: "4.2.0",
       uptime_seconds: Math.floor((Date.now() - getGatewayStartTime()) / 1000),
       providers: providers.map((p) => ({
         name: p.name,
@@ -68,7 +69,9 @@ export async function GET() {
           interval_ms: recovery.intervalMs,
           last_run: recovery.lastRunAt,
           open_providers_recovered: recovery.providersRecovered,
+          jitter_ms: recovery.jitterMs,
         },
+        request_queue: getQueueStats(),
       },
     });
   } catch (error) {

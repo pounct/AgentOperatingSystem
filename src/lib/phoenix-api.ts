@@ -36,6 +36,15 @@ export interface HealthResponse {
       interval_ms: number;
       last_run: number;
       open_providers_recovered: number;
+      jitter_ms: number;
+    };
+    request_queue?: {
+      maxConcurrency: number;
+      activeRequests: number;
+      queuedRequests: number;
+      totalProcessed: number;
+      totalQueued: number;
+      peakQueue: number;
     };
   };
 }
@@ -92,6 +101,15 @@ export interface ProvidersStatusResponse {
     last_run: number;
     providers_recovered: number;
     total_attempts: number;
+    jitter_ms: number;
+  };
+  request_queue?: {
+    maxConcurrency: number;
+    activeRequests: number;
+    queuedRequests: number;
+    totalProcessed: number;
+    totalQueued: number;
+    peakQueue: number;
   };
   metrics?: {
     total_requests: number;
