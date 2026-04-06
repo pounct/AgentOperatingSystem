@@ -3,7 +3,7 @@
  *
  * Local-only health check with auto-probing, persistent metrics,
  * recovery loop status, confidence scores, traffic control, and cost tracking.
- * v5: structured logging, cost tracking, request queue stats.
+ * v7: Agent OS status, DAG stats, scheduler info, state machine overview.
  */
 
 import { NextResponse } from "next/server";
@@ -19,6 +19,11 @@ import {
   getQueueStats,
   getCostTracker,
 } from "@/lib/providers";
+import {
+  getRuntimeStatus, getAgentStats, getAllTools,
+  getMemoryStats,
+} from "@/lib/agent";
+import { getScheduler } from "@/lib/agent";
 
 export const dynamic = "force-dynamic";
 
@@ -36,11 +41,17 @@ export async function GET() {
     const cacheStats = getHealthCacheStats();
     const recovery = getRecoveryState();
     const costs = getCostTracker();
+    const runtimeStatus = getRuntimeStatus();
+    const agentStats = getAgentStats();
+    const tools = getAllTools();
+    const scheduler = getScheduler();
+    const memoryStats = getMemoryStats();
 
     return NextResponse.json({
       status: "healthy",
-      provider: "phoenix-gateway",
-      version: "6.0.0",
+      provider: "phoenix-agent-os",
+      version: "7.0.0",
+      architecture: "Agent OS",
       uptime_seconds: Math.floor((Date.now() - getGatewayStartTime()) / 1000),
       providers: providers.map((p) => ({
         name: p.name,
@@ -57,6 +68,7 @@ export async function GET() {
         total_providers: providers.length,
         alive_providers: alive,
         total_models: Object.keys(AVAILABLE_MODELS).length,
+        total_tools: tools.length,
       },
       metrics: {
         total_requests: metrics.totalRequests,
@@ -81,6 +93,29 @@ export async function GET() {
           models_tracked: Object.keys(costs.byModel).length,
           providers_tracked: Object.keys(costs.byProvider).length,
         },
+      },
+      agent_os: {
+        version: runtimeStatus.version,
+        architecture: runtimeStatus.architecture,
+        capabilities: runtimeStatus.capabilities,
+        sessions: runtimeStatus.sessions,
+        stats: {
+          totalSessions: agentStats.totalSessions,
+          completedSessions: agentStats.completedSessions,
+          failedSessions: agentStats.failedSessions,
+          totalStepsExecuted: agentStats.totalStepsExecuted,
+          totalReflections: agentStats.totalReflections,
+          dagExecutions: agentStats.dagExecutions,
+          parallelStepsExecuted: agentStats.parallelStepsExecuted,
+          averageDAGDepth: agentStats.averageDAGDepth,
+        },
+        memory: {
+          totalEntries: memoryStats.totalCount,
+          contextTokens: memoryStats.contextTokens,
+          needsCompression: memoryStats.needsCompression,
+          persistence: "persistence" in memoryStats ? memoryStats.persistence : { adapter: "hybrid" },
+        },
+        scheduler: scheduler ? scheduler.getStats() : null,
       },
     });
   } catch (error) {

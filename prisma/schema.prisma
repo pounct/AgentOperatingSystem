@@ -1,8 +1,9 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+// ============================================================
+// Phoenix Agent OS v7 — Prisma Schema
+//
+// Persistent storage for agent state, memory, and sessions.
+// SQLite backend — survives restart, enables session resumption.
+// ============================================================
 
 generator client {
   provider = "prisma-client-js"
@@ -13,20 +14,152 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+// ── Agent Memory (Persistent) ──────────────────────────────
+
+model AgentMemory {
+  id         String   @id @default(cuid())
+  sessionId  String?
+  type       String   // "working" | "short_term" | "long_term"
+  content    String
+  source     String   // Which step/interaction created this
+  importance Float    @default(0.5) // 0-1, used for eviction
+  tags       String   // JSON array of tags
+  accessCount Int     @default(1)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  expiresAt  DateTime?
+
+  session AgentSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([type])
+  @@index([importance])
+  @@index([createdAt])
 }
 
-model Post {
+// ── Agent Sessions (Persistent) ────────────────────────────
+
+model AgentSession {
+  id            String   @id @default(cuid())
+  goal          String
+  status        String   @default("created") // AgentSessionStatus enum
+  strategy      String   @default("sequential")
+  planData      String?  // JSON: serialized AgentPlan
+  currentStep   Int      @default(0)
+  model         String?
+  result        String?
+  error         String?
+  tokensInput   Int      @default(0)
+  tokensOutput  Int      @default(0)
+  durationMs    Int      @default(0)
+  completedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  memories AgentMemory[]
+  reflections AgentReflection[]
+  stepResults AgentStepResultDB[]
+  stateTransitions AgentStateTransition[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+// ── Step Results (Persistent) ──────────────────────────────
+
+model AgentStepResultDB {
+  id         String   @id @default(cuid())
+  sessionId  String
+  stepId     String
+  stepIndex  Int
+  status     String   // StepStatus
+  output     String
+  error      String?
+  tokensIn   Int      @default(0)
+  tokensOut  Int      @default(0)
+  durationMs Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  session AgentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([status])
+}
+
+// ── Reflection Records (Persistent) ────────────────────────
+
+model AgentReflection {
+  id           String   @id @default(cuid())
+  sessionId    String
+  stepId       String
+  iteration    Int
+  evaluation   String   // ReflectionEvaluation
+  qualityScore Float    @default(0)
+  issues       String   // JSON array
+  suggestedFix String?
+  action       String   // ReflectionAction
+  createdAt    DateTime @default(now())
+
+  session AgentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([evaluation])
+}
+
+// ── State Machine Transitions (Audit Log) ──────────────────
+
+model AgentStateTransition {
   id        String   @id @default(cuid())
-  title     String
-  content   String?
-  published Boolean  @default(false)
-  authorId  String
+  sessionId String
+  fromState String
+  toState   String
+  reason    String?
+  metadata  String?  // JSON
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+
+  session AgentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([createdAt])
+}
+
+// ── Scheduled Tasks (Persistent) ───────────────────────────
+
+model ScheduledTask {
+  id          String   @id @default(cuid())
+  sessionId   String?
+  goal        String
+  priority    Int      @default(5) // 1=low, 5=medium, 10=high, 15=urgent
+  status      String   @default("pending") // pending | queued | running | completed | failed | cancelled
+  scheduledAt DateTime @default(now())
+  executeAt   DateTime @default(now())
+  startedAt   DateTime?
+  completedAt DateTime?
+  error       String?
+  resultData  String?  // JSON
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status])
+  @@index([priority])
+  @@index([executeAt])
+  @@index([createdAt])
+}
+
+// ── Tool Call History (Persistent) ─────────────────────────
+
+model ToolCallHistory {
+  id        String   @id @default(cuid())
+  toolName  String
+  sessionId String?
+  input     String   // JSON
+  output    String?  // JSON
+  status    String   @default("success") // success | error | timeout
+  durationMs Int     @default(0)
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@index([toolName])
+  @@index([sessionId])
+  @@index([createdAt])
 }

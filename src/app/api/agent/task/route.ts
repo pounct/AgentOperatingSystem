@@ -2,13 +2,14 @@
  * POST /api/agent/task
  *
  * Create and execute an agent task (goal).
- * The agent will plan, execute steps, reflect, and return results.
+ * The agent will plan, execute steps via DAG, reflect, and return results.
  *
- * v6 Agent Runtime
+ * v7 Agent OS — supports priority scheduling and DAG execution
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { executeGoal, getAllSessions } from "@/lib/agent";
+import { getScheduler } from "@/lib/agent";
 import type { AgentTaskRequest } from "@/lib/agent";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,9 @@ export async function POST(request: NextRequest) {
       tools: body.tools,
       max_steps: body.max_steps,
       context: body.context,
+      priority: body.priority,
+      scheduled_at: body.scheduled_at,
+      sandbox_tools: body.sandbox_tools,
     };
 
     if (!taskRequest.goal || typeof taskRequest.goal !== "string") {
@@ -38,6 +42,28 @@ export async function POST(request: NextRequest) {
         { error: { code: "BAD_REQUEST", message: "Goal must be under 2000 characters", request_id: `err_${Date.now()}` } },
         { status: 400 }
       );
+    }
+
+    // v7: If priority is specified and scheduled_at is set, use scheduler
+    if (taskRequest.scheduled_at || (taskRequest.priority && taskRequest.priority > 10)) {
+      const scheduler = getScheduler();
+      if (scheduler) {
+        const delay = taskRequest.scheduled_at
+          ? Math.max(0, new Date(taskRequest.scheduled_at).getTime() - Date.now())
+          : 0;
+
+        const task = delay > 0
+          ? scheduler.scheduleDelayed(taskRequest, delay, taskRequest.priority as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15)
+          : scheduler.schedule(taskRequest, taskRequest.priority as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15);
+
+        return NextResponse.json({
+          status: "scheduled",
+          task_id: task.id,
+          priority: task.priority,
+          execute_at: new Date(task.executeAt).toISOString(),
+          queue_position: scheduler.getQueue().findIndex((t) => t.id === task.id) + 1,
+        });
+      }
     }
 
     const result = await executeGoal(taskRequest);

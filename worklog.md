@@ -34,3 +34,167 @@ Stage Summary:
 - Architecture: Agent Core → Phoenix Gateway v5 → LLM Providers
 - 4 agent bricks: Task Planner, Tool Registry, Memory Layer, Reflection Loop
 - Dev workflow fix: avoid `| tee` pipe, use health-polling loop
+
+---
+Task ID: 2-b
+Agent: state-machine
+Task: Build Agent Execution State Machine for Phoenix v7
+
+Work Log:
+- Created `/home/z/my-project/src/lib/agent/state-machine.ts` — 320 lines
+- Defined 21 core + 13 cancellation = 34 total valid state transitions
+- Transitions organized into 8 lifecycle groups: Initialization, Scheduler, Planning→DAG, Execution, Step-level, Dependency waiting, Parallel execution, Tool sandbox, Reflection→next action, Retry loop, Plan revision
+- Implemented `AgentStateMachine` class with: getCurrentState, canTransition, transition, forceTransition, getSnapshot, getHistory, getTimeInCurrentState, isTerminal, reset
+- Guards on retry transitions (STEP_RUNNING→RETRYING, TOOL_SANDBOXED→RETRYING) enforcing max retry count
+- Audit logging: every transition creates a `StateTransitionLog` entry with unique ID, timestamp, reason, metadata, and durationInStateMs
+- Terminal state protection: transitions from COMPLETED/FAILED/CANCELLED throw descriptive errors
+- Emergency override via `forceTransition()` bypasses guards but still audit-logs with `[FORCE]` prefix
+- Exported utility functions: `createSessionStateMachine`, `getValidTransitions`, `isTransitionValid`
+- Lint clean (zero warnings/errors)
+
+Stage Summary:
+- Full execution lifecycle from CREATED through COMPLETED/FAILED/CANCELLED
+- Every transition is logged with timestamp, reason, and duration
+- Invalid transitions are rejected silently or throw from terminal states
+- O(1) transition lookup via pre-built Map index
+- Class-based API with JSDoc on all public methods
+- ~320 lines, TypeScript strict, zero `any` usage
+
+---
+Task ID: 2-d
+Agent: agent-scheduler
+Task: Build Agent Scheduler for Phoenix v7
+
+Work Log:
+- Created src/lib/agent/agent-scheduler.ts — ~330 lines
+- Implemented priority queue with delayed execution (tasks sorted by priority desc, then scheduledAt asc)
+- Rate limiting with sliding window (executionTimestamps array, pruned on each check)
+- Concurrency control via activeTasks Map (enforced in canExecute)
+- Max queue size enforced — lowest priority task evicted when new higher-priority task arrives
+- Processing loop via setInterval(500ms) with pause/resume support
+- Retry logic with exponential backoff (retryDelayMs × retryCount)
+- Execution delegated to configurable onExecute callback
+- Singleton pattern via globalThis.__phoenixScheduler (initScheduler / getScheduler)
+- Stats tracking: queueSize, activeTasks, completedTasks, failedTasks, avg wait/exec times, rateLimitRemaining
+- Lint clean (zero warnings/errors)
+
+Stage Summary:
+- Priority queue manages task ordering (1-15 priority levels)
+- Rate limiter prevents provider overload (sliding window)
+- Delayed scheduling for time-based execution
+- Fire-and-forget async execution with completion tracking
+- Singleton access for application-wide use
+
+---
+Task ID: 2-c
+Agent: context-builder
+Task: Build Context Builder for Phoenix v7
+
+Work Log:
+- Created src/lib/agent/context-builder.ts — 292 lines
+- Implemented multi-source context assembly from 7 sources with configurable priority
+- Context sources: goal(10), system(9), step_result(8), memory(7), tool_output(6), compressed_history(5), reflection(4)
+- Keyword extraction with stop-word filtering for memory relevance scoring
+- Memory relevance computed as weighted blend of entry importance (40%) and tag match ratio (60%)
+- Token budget management: priority-sorted sections, high-priority (≥8) truncated rather than dropped
+- `buildContext()` assembles all sources and applies token budget
+- `formatContextAsPrompt()` renders sections with `[LABEL]` prefixes and `---` separators
+- `analyzeContextQuality()` returns 0-1 score with issues and suggestions
+- All pure functions, TypeScript strict, zero `any`, JSDoc on all public functions
+- Lint clean (zero warnings/errors)
+
+Stage Summary:
+- Context engineering replaces simple last-3-steps approach
+- 7 context sources with configurable priority and limits
+- Token-aware assembly stays within budget via priority-based inclusion
+- Quality analyzer provides actionable feedback on context gaps
+
+---
+Task ID: 2-a
+Agent: execution-dag
+Task: Build Execution DAG module for Phoenix v7
+
+Work Log:
+- Created src/lib/agent/execution-dag.ts — ~340 lines
+- Implemented DAG builder (`buildDAG`) that converts flat step lists with `dependsOn` arrays into a full DAG with nodes, edges, layers
+- Cycle detection via Kahn's algorithm: computes topological layers and flags `hasCycle` when no progress can be made
+- Topological layer computation: layer 0 = no dependencies, layer N depends only on layers 0..N-1
+- Entry/exit node identification: entry nodes have no dependencies, exit nodes have no dependents
+- `parallelGroup` set to layer index — all nodes in same layer can run concurrently
+- Duration estimation per node from `step.timeoutMs`
+- Implemented parallel executor (`executeDAG`): layer-by-layer execution with `Promise.all` fan-out
+- Dependency health check before each step: cascade-skips dependents when a dependency fails
+- Layer timing tracking (wall-clock per layer via `performance.now()`)
+- Speedup factor: `sequentialDuration / actualDuration`
+- Error handling: executor failures caught, marked as failed, dependents skipped
+- Implemented `getDAGStats`: estimated stats before execution (layer durations = max node duration in layer)
+- Implemented `getCriticalPath`: forward-pass earliest-finish computation, back-trace from max-finish exit node
+- Implemented `validateDependencies`: checks all dependsOn IDs exist, no self-deps, no cycles
+- Lint clean (zero warnings/errors)
+
+Stage Summary:
+- DAG builder converts flat step lists with dependsOn into dependency graph
+- Parallel executor runs independent steps concurrently per topological layer
+- Critical path analysis identifies longest execution path for optimization
+- All functions fully typed with JSDoc, zero `any` usage
+
+---
+Task ID: 2-e
+Agent: tool-registry-sandbox
+Task: Upgrade Tool Registry with sandboxed execution for Phoenix v7
+
+Work Log:
+- Upgraded src/lib/agent/tool-registry.ts from v6 (430 lines) to v7 (629 lines)
+- Added `executeInSandbox()` — internal sandbox wrapper with AbortController timeout, resource guard timer, output truncation, memory estimation
+- Added `getDefaultSandboxConfig(toolName)` — per-tool sandbox config: code_execute gets 10s/50K output, calculator gets 5s/10K output, others use tool's own timeout
+- Added `executeWithSandbox(toolName, input, config?)` — public API returning raw SandboxResult without recording history
+- Added `resolveBuiltinHandler()` — DRY helper to resolve built-in tool handler from tool name + input
+- Updated `executeBuiltinTool()` to route ALL tool execution through sandbox layer
+- Updated `recordToolCall` integration: now includes `sandboxed: true` and `memoryPeak` from SandboxResult
+- ToolCallRecord status now properly maps sandbox states: success, error, timeout (from AbortController), killed
+- Output truncation: strings sliced directly, objects try JSON.parse fallback to `{ truncated: true, data }` wrapper
+- Memory estimation: `inputSize * 2 + outputSize * 2` (UTF-16 bytes)
+- Kept all existing functionality: 5 built-in tools, public API, handler functions, call history, registry stats
+- Updated imports: SandboxConfig, DEFAULT_SANDBOX_CONFIG, SandboxResult from ./types
+- Lint clean (zero warnings/errors)
+
+Stage Summary:
+- All tool execution now runs through sandbox with timeout protection
+- AbortController ensures no tool can hang the runtime
+- Resource guard provides secondary timeout check at configurable intervals
+- Output truncation prevents memory exhaustion from large tool outputs
+- Memory peak estimation provides observability into resource usage
+- Public `executeWithSandbox()` API allows direct sandbox usage without history recording
+
+---
+Task ID: 2-f
+Agent: memory-layer-persistence
+Task: Upgrade Memory Layer with SQLite persistence for Phoenix v7
+
+Work Log:
+- Upgraded src/lib/agent/memory-layer.ts from v6 (318 lines) to v7 (492 lines)
+- Created SQLiteMemoryStore adapter using Prisma (implements full MemoryStoreAdapter interface): save (upsert), load, loadBySession, loadByType, search (content + tag matching), delete, deleteBySession, update, count, flush
+- Added rowToEntry() helper for Prisma row → MemoryEntry conversion (JSON tags, DateTime→timestamp, persisted flag)
+- Added isDbAvailable() with cached check — graceful degradation if SQLite unavailable
+- Added recoverFromPersistence() — loads long-term memories from SQLite on first getMemoryState() access, deduplicates by ID, enforces limit
+- Added persistEntry() — fire-and-forget persistence with error counting and logging
+- Updated addMemory() to async: auto-persists non-working entries when persistenceConfig.autoPersist is true (default)
+- Updated promoteToLongTerm() to async: auto-persists promoted entries when persistenceConfig.persistOnPromotion is true (default)
+- Updated compressContext() to use `void addMemory()` for async compatibility
+- Updated getMemoryStats() to include persistence info: adapter, persisted count, recovered count, autoPersist flag, lastPersistedAt, errors
+- Added flushToPersistence() — bulk save all unpersisted in-memory entries to SQLite
+- Added configurePersistence() — runtime config override for MemoryPersistenceConfig
+- Added deleteMemory() — removes from both in-memory and SQLite
+- Added searchPersistentMemory() — search SQLite store directly for entries beyond current in-memory window
+- Updated memory/route.ts: await addMemory() in POST handler
+- Updated agent-runtime.ts: void addMemory() / void promoteToLongTerm() for fire-and-forget pattern
+- Updated index.ts: exported flushToPersistence, configurePersistence, deleteMemory, searchPersistentMemory
+- Lint clean (zero warnings/errors)
+
+Stage Summary:
+- Memory survives restart: long-term entries persisted to SQLite via hybrid mode
+- Hybrid mode: in-memory for reads (fast), SQLite for writes (fire-and-forget persistence)
+- Recovery on startup: loads long-term memories from SQLite into in-memory store
+- Graceful degradation: works without DB, just no persistence (logs warning once)
+- All existing v6 API preserved: addMemory, getMemoryById, searchMemory, searchMemoryByTags, getMemorySnapshot, clearMemory, clearExpiredMemory, needsCompression, compressContext, getMemoryStats
+- New v7 API: flushToPersistence, configurePersistence, deleteMemory, searchPersistentMemory

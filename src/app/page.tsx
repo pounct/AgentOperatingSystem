@@ -236,11 +236,11 @@ export default function Dashboard() {
           <div className="px-4 lg:px-6 py-3">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                <span className="font-medium">Phoenix Runtime OS</span>
+                <span className="font-medium">Phoenix Agent OS</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
-                <span>v6.0</span>
+                <span>v7.0</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
-                <span>Agent Runtime</span>
+                <span>Agent Operating System</span>
               </div>
               <div className="flex items-center gap-1">
                 <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>

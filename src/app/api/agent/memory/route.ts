@@ -99,9 +99,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(result);
     }
 
-    // Add memory
+    // Add memory (v7: async for persistence)
     if (body.content) {
-      const entry = addMemory(
+      const entry = await addMemory(
         body.type as MemoryType || "short_term",
         body.content,
         body.source || "api",

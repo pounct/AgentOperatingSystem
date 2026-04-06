@@ -69,6 +69,7 @@ interface ReflectionRecord {
 
 interface RuntimeStatus {
   version: string;
+  architecture?: string;
   sessions: { active: number; maxSessions: number };
   stats: {
     totalSessions: number;
@@ -80,6 +81,9 @@ interface RuntimeStatus {
     totalTokensUsed: { input: number; output: number };
     averageStepsPerSession: number;
     averageReflectionScore: number;
+    dagExecutions?: number;
+    parallelStepsExecuted?: number;
+    averageDAGDepth?: number;
   };
   memory: {
     workingCount: number;
@@ -89,6 +93,7 @@ interface RuntimeStatus {
     contextTokens: number;
     maxContextTokens: number;
     needsCompression: boolean;
+    persistence?: { adapter: string; persisted?: number; recovered?: number };
   };
   tools: {
     totalTools: number;
@@ -97,6 +102,15 @@ interface RuntimeStatus {
     byCategory: Record<string, number>;
     totalCalls: number;
     successRate: string;
+  };
+  capabilities?: Record<string, boolean>;
+  scheduler?: {
+    queueSize: number;
+    activeTasks: number;
+    completedTasks: number;
+    failedTasks: number;
+    rateLimitRemaining: number;
+    isPaused: boolean;
   };
 }
 
@@ -119,7 +133,7 @@ const item = {
 
 export function AgentRuntime() {
   const [goal, setGoal] = useState("");
-  const [strategy, setStrategy] = useState("sequential");
+  const [strategy, setStrategy] = useState("dag");
   const [executing, setExecuting] = useState(false);
   const [expandedStep, setExpandedStep] = useState<number | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
@@ -222,10 +236,10 @@ export function AgentRuntime() {
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-xl font-bold tracking-tight">Agent Runtime</h2>
-                  <Badge variant="outline" className="text-[10px]">v6.0</Badge>
+                  <Badge variant="outline" className="text-[10px]">v7.0</Badge>
                 </div>
                 <p className="text-sm text-muted-foreground mt-1">
-                  AI execution engine — task planning, tool execution, memory, reflection
+                  Agent Operating System — DAG execution, state machine, persistent memory, sandbox, scheduler
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -285,6 +299,7 @@ export function AgentRuntime() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
+                    <SelectItem value="dag">DAG (Parallel)</SelectItem>
                     <SelectItem value="sequential">Sequential</SelectItem>
                     <SelectItem value="adaptive">Adaptive</SelectItem>
                     <SelectItem value="parallel">Parallel</SelectItem>
@@ -602,12 +617,12 @@ export function AgentRuntime() {
           </CardContent>
         </Card>
 
-        {/* Reflection */}
+        {/* Reflection + DAG */
         <Card className="h-full">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm flex items-center gap-2">
               <RotateCcw className="h-3.5 w-3.5 text-purple-500" />
-              Reflection
+              Execution Stats
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -623,12 +638,12 @@ export function AgentRuntime() {
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">Steps Run</span>
-                <span className="text-sm font-medium tabular-nums">{stats?.totalStepsExecuted ?? 0}</span>
+                <span className="text-xs text-muted-foreground">DAG Executions</span>
+                <span className="text-sm font-medium tabular-nums text-purple-600">{stats?.dagExecutions ?? 0}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">Tool Calls</span>
-                <span className="text-sm font-medium tabular-nums">{stats?.totalToolCalls ?? 0}</span>
+                <span className="text-xs text-muted-foreground">Parallel Steps</span>
+                <span className="text-sm font-medium tabular-nums">{stats?.parallelStepsExecuted ?? 0}</span>
               </div>
             </div>
           </CardContent>
@@ -643,16 +658,19 @@ export function AgentRuntime() {
               <Layers className="h-4 w-4 text-primary" />
               Architecture
             </CardTitle>
-            <CardDescription>Agent Runtime v6 — execution stack</CardDescription>
+            <CardDescription>Phoenix Agent OS v7 — full execution stack</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="flex flex-col items-center gap-2">
               {[
                 { label: "User Goal", icon: Target, color: "text-primary bg-primary/10 border-primary/20" },
-                { label: "Task Planner", icon: Lightbulb, color: "text-purple-600 bg-purple-500/10 border-purple-500/20" },
-                { label: "Tool Registry", icon: Wrench, color: "text-orange-600 bg-orange-500/10 border-orange-500/20" },
-                { label: "Phoenix Gateway v5", icon: Zap, color: "text-amber-600 bg-amber-500/10 border-amber-500/20" },
-                { label: "LLM Providers", icon: BarChart3, color: "text-green-600 bg-green-500/10 border-green-500/20" },
+                { label: "Scheduler (Priority Queue)", icon: Clock, color: "text-cyan-600 bg-cyan-500/10 border-cyan-500/20" },
+                { label: "Task Planner → DAG", icon: Lightbulb, color: "text-purple-600 bg-purple-500/10 border-purple-500/20" },
+                { label: "State Machine (Lifecycle)", icon: RotateCcw, color: "text-indigo-600 bg-indigo-500/10 border-indigo-500/20" },
+                { label: "Context Builder (7 Sources)", icon: Layers, color: "text-teal-600 bg-teal-500/10 border-teal-500/20" },
+                { label: "Tool Sandbox (Abort + Timeout)", icon: Wrench, color: "text-orange-600 bg-orange-500/10 border-orange-500/20" },
+                { label: "Memory Layer (Persistent)", icon: Database, color: "text-blue-600 bg-blue-500/10 border-blue-500/20" },
+                { label: "Phoenix Gateway → Providers", icon: Zap, color: "text-amber-600 bg-amber-500/10 border-amber-500/20" },
               ].map((layer, i, arr) => (
                 <div key={i} className="flex flex-col items-center gap-1">
                   <div className={cn(

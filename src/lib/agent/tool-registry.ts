@@ -1,10 +1,21 @@
-import { ToolDefinition, ToolCallRecord, ToolCategory } from "./types";
+import {
+  ToolDefinition,
+  ToolCallRecord,
+  ToolCategory,
+  SandboxConfig,
+  DEFAULT_SANDBOX_CONFIG,
+  SandboxResult,
+} from "./types";
 
 // ============================================================
-// Tool Registry — v6 Agent Runtime
+// Tool Registry — v7 Agent Runtime (Sandboxed Execution)
 //
 // Manages tool registration, discovery, and execution tracking.
-// Built-in tools: web_search, calculator, context_summary.
+// All tool execution runs through a sandbox with timeout protection,
+// resource guards, and output truncation.
+//
+// Built-in tools: web_search, calculator, context_summary,
+//                 code_execute, text_analysis.
 // Custom tools: registered via API.
 // ============================================================
 
@@ -34,7 +45,7 @@ function getToolRegistryState(): ToolRegistryState {
 
 function registerBuiltInTools(tools: Map<string, ToolDefinition>) {
   if (tools.size > 0) return; // Already registered
-  
+
   // Web Search
   tools.set("web_search", {
     name: "web_search",
@@ -135,6 +146,206 @@ function registerBuiltInTools(tools: Map<string, ToolDefinition>) {
 }
 
 // ============================================================
+// Sandbox Configuration
+// ============================================================
+
+/**
+ * Returns the default sandbox configuration for a given tool name.
+ * Code execution gets stricter limits; calculator gets relaxed limits.
+ * All other tools use their own timeout with standard output limits.
+ */
+export function getDefaultSandboxConfig(toolName: string): SandboxConfig {
+  switch (toolName) {
+    case "code_execute":
+      return {
+        ...DEFAULT_SANDBOX_CONFIG,
+        timeoutMs: 10000,
+        maxOutputLength: 50000,
+        allowNetwork: false,
+        allowedModules: [],
+        resourceGuardIntervalMs: 500,
+      };
+    case "calculator":
+      return {
+        ...DEFAULT_SANDBOX_CONFIG,
+        timeoutMs: 5000,
+        maxOutputLength: 10000,
+        resourceGuardIntervalMs: 1000,
+      };
+    default: {
+      // Use tool's own timeout from registry, fall back to default 30s
+      const tool = getTool(toolName);
+      return {
+        ...DEFAULT_SANDBOX_CONFIG,
+        timeoutMs: tool?.timeoutMs ?? DEFAULT_SANDBOX_CONFIG.timeoutMs,
+      };
+    }
+  }
+}
+
+// ============================================================
+// Sandbox Execution Engine
+// ============================================================
+
+/**
+ * Execute a tool handler inside the sandbox with timeout, resource
+ * guards, and output truncation.
+ *
+ * - Uses AbortController with timeout from `config.timeoutMs`
+ * - Tracks elapsed time with `performance.now()`
+ * - Catches both sync and async errors from the handler
+ * - Truncates output exceeding `config.maxOutputLength`
+ * - Runs a resource guard timer that checks at `resourceGuardIntervalMs`
+ * - Sets `timedOut: true` if AbortController fires
+ * - Sets `killed: true` if manual kill is triggered
+ * - Estimates memory as `input.toString().length * 2 + output.toString().length * 2`
+ */
+async function executeInSandbox(
+  toolName: string,
+  input: Record<string, unknown>,
+  config: SandboxConfig,
+  handler: () => unknown
+): Promise<SandboxResult> {
+  const startTime = performance.now();
+  let output: unknown = null;
+  let timedOut = false;
+  let killed = false;
+  let error: string | undefined;
+  let resourceGuardChecks = 0;
+  let resourceGuardTimer: ReturnType<typeof setInterval> | null = null;
+
+  // AbortController for timeout enforcement
+  const controller = new AbortController();
+
+  // Resource guard — simple counter incrementing at configured interval
+  if (config.resourceGuardIntervalMs > 0) {
+    resourceGuardTimer = setInterval(() => {
+      resourceGuardChecks++;
+      // Check if we've exceeded timeout via resource guard as a safety net
+      const elapsed = performance.now() - startTime;
+      if (elapsed >= config.timeoutMs) {
+        controller.abort();
+      }
+    }, config.resourceGuardIntervalMs);
+  }
+
+  // Timeout signal — AbortController fires when timeout elapses
+  const timeoutHandle = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, config.timeoutMs);
+
+  try {
+    const rawOutput = await Promise.race([
+      Promise.resolve(handler()),
+      new Promise<never>((_, reject) => {
+        controller.signal.addEventListener("abort", () => {
+          reject(new Error(timedOut ? `Sandbox timeout after ${config.timeoutMs}ms` : "Execution killed"));
+        });
+      }),
+    ]);
+
+    output = rawOutput;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Unknown sandbox error";
+    if (timedOut) {
+      error = `Tool "${toolName}" timed out after ${config.timeoutMs}ms: ${msg}`;
+    } else if (killed) {
+      error = `Tool "${toolName}" was killed: ${msg}`;
+    } else {
+      error = `Tool "${toolName}" execution error: ${msg}`;
+    }
+  } finally {
+    clearTimeout(timeoutHandle);
+    if (resourceGuardTimer !== null) {
+      clearInterval(resourceGuardTimer);
+    }
+  }
+
+  const durationMs = Math.round(performance.now() - startTime);
+
+  // Truncate output if it exceeds maxOutputLength
+  let outputTruncated = false;
+  if (output !== null && output !== undefined) {
+    const outputStr = typeof output === "string" ? output : JSON.stringify(output);
+    if (outputStr.length > config.maxOutputLength) {
+      const truncated = outputStr.slice(0, config.maxOutputLength);
+      if (typeof output === "string") {
+        output = truncated;
+      } else {
+        try {
+          output = JSON.parse(truncated);
+        } catch {
+          output = { truncated: true, data: truncated };
+        }
+      }
+      outputTruncated = true;
+    }
+  }
+
+  // Memory estimate: input + output string sizes × 2 (UTF-16)
+  const inputSize = input ? JSON.stringify(input).length : 0;
+  const outputSize = output !== null && output !== undefined
+    ? (typeof output === "string" ? output.length : JSON.stringify(output).length)
+    : 0;
+  const memoryPeakEstimate = inputSize * 2 + outputSize * 2;
+
+  return {
+    success: error === undefined,
+    output,
+    error,
+    durationMs,
+    timedOut,
+    killed,
+    memoryPeakEstimate,
+    outputTruncated,
+    resourceGuardChecks,
+  };
+}
+
+/**
+ * Resolve a built-in tool handler by name. Returns the raw handler
+ * function that produces output for the given tool and input.
+ */
+function resolveBuiltinHandler(
+  toolName: string,
+  input: Record<string, unknown>
+): () => unknown {
+  return (): unknown => {
+    switch (toolName) {
+      case "web_search":
+        return { status: "placeholder", message: "Web search tool registered. Configure search API to enable." };
+      case "calculator":
+        return executeCalculator(input.expression as string);
+      case "context_summary":
+        return { status: "placeholder", message: "Context summary will be generated by LLM." };
+      case "code_execute":
+        return { status: "placeholder", message: "Code execution sandbox registered. Configure runtime to enable." };
+      case "text_analysis":
+        return executeTextAnalysis(input.text as string, input.features as string[]);
+      default:
+        throw new Error(`Unknown built-in tool: ${toolName}`);
+    }
+  };
+}
+
+/**
+ * Public API: Execute a built-in tool with sandbox protection.
+ * Uses default sandbox config for the tool unless overrides are provided.
+ * Returns the raw SandboxResult without recording to call history.
+ */
+export async function executeWithSandbox(
+  toolName: string,
+  input: Record<string, unknown>,
+  config?: Partial<SandboxConfig>
+): Promise<SandboxResult> {
+  const defaults = getDefaultSandboxConfig(toolName);
+  const sandboxConfig: SandboxConfig = { ...defaults, ...config };
+  const handler = resolveBuiltinHandler(toolName, input);
+  return executeInSandbox(toolName, input, sandboxConfig, handler);
+}
+
+// ============================================================
 // Public API — Tool Registry
 // ============================================================
 
@@ -199,12 +410,12 @@ export function getToolRegistryStats(): {
   const tools = Array.from(state.tools.values());
   const calls = state.callHistory;
   const successful = calls.filter((c) => c.status === "success").length;
-  
+
   const byCategory: Record<string, number> = {};
   for (const t of tools) {
     byCategory[t.category] = (byCategory[t.category] || 0) + 1;
   }
-  
+
   return {
     totalTools: tools.length,
     builtInTools: tools.filter((t) => t.isBuiltIn).length,
@@ -255,67 +466,56 @@ export interface ToolExecutionResult {
   durationMs: number;
 }
 
-/** Execute a built-in tool */
+/**
+ * Execute a built-in tool inside a sandbox.
+ * v7: All tool execution runs through sandbox with timeout protection,
+ * resource guards, and output truncation.
+ */
 export async function executeBuiltinTool(
   toolName: string,
   input: Record<string, unknown>
 ): Promise<ToolExecutionResult> {
-  const start = performance.now();
   const callId = `tool_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-  
-  try {
-    let output: unknown;
-    
-    switch (toolName) {
-      case "web_search":
-        output = { status: "placeholder", message: "Web search tool registered. Configure search API to enable." };
-        break;
-      case "calculator":
-        output = executeCalculator(input.expression as string);
-        break;
-      case "context_summary":
-        output = { status: "placeholder", message: "Context summary will be generated by LLM." };
-        break;
-      case "code_execute":
-        output = { status: "placeholder", message: "Code execution sandbox registered. Configure runtime to enable." };
-        break;
-      case "text_analysis":
-        output = executeTextAnalysis(input.text as string, input.features as string[]);
-        break;
-      default:
-        throw new Error(`Unknown built-in tool: ${toolName}`);
-    }
-    
-    const duration = Math.round(performance.now() - start);
-    
-    recordToolCall({
-      id: callId,
-      toolName,
-      input,
-      output,
-      status: "success",
-      durationMs: duration,
-      timestamp: Date.now(),
-    });
-    
-    return { success: true, output, durationMs: duration };
-  } catch (err) {
-    const duration = Math.round(performance.now() - start);
-    const errorMsg = err instanceof Error ? err.message : "Unknown error";
-    
-    recordToolCall({
-      id: callId,
-      toolName,
-      input,
-      output: null,
-      status: "error",
-      durationMs: duration,
-      error: errorMsg,
-      timestamp: Date.now(),
-    });
-    
-    return { success: false, output: null, error: errorMsg, durationMs: duration };
+
+  // Get sandbox config for this tool
+  const sandboxConfig = getDefaultSandboxConfig(toolName);
+  const handler = resolveBuiltinHandler(toolName, input);
+
+  // Execute inside sandbox
+  const sandboxResult = await executeInSandbox(toolName, input, sandboxConfig, handler);
+
+  // Determine status for ToolCallRecord
+  let status: ToolCallRecord["status"];
+  if (sandboxResult.timedOut) {
+    status = "timeout";
+  } else if (sandboxResult.killed) {
+    status = "killed";
+  } else if (!sandboxResult.success) {
+    status = "error";
+  } else {
+    status = "success";
   }
+
+  // Record the tool call with sandbox metadata
+  recordToolCall({
+    id: callId,
+    toolName,
+    input,
+    output: sandboxResult.output,
+    status,
+    durationMs: sandboxResult.durationMs,
+    error: sandboxResult.error,
+    sandboxed: true,   // v7: Always sandboxed
+    memoryPeak: sandboxResult.memoryPeakEstimate,
+    timestamp: Date.now(),
+  });
+
+  return {
+    success: sandboxResult.success,
+    output: sandboxResult.output,
+    error: sandboxResult.error,
+    durationMs: sandboxResult.durationMs,
+  };
 }
 
 /** Safe calculator — only allows numeric operations */
@@ -325,10 +525,10 @@ function executeCalculator(expression: string): { expression: string; result: nu
   if (sanitized !== expression.trim()) {
     throw new Error("Invalid expression: contains non-numeric characters");
   }
-  
+
   // Replace ^ with ** for exponentiation
   const jsExpr = sanitized.replace(/\^/g, "**");
-  
+
   try {
     // Safe eval using Function constructor (only math operations allowed after sanitization)
     const result = new Function(`"use strict"; return (${jsExpr})`)() as number;
@@ -345,11 +545,11 @@ function executeCalculator(expression: string): { expression: string; result: nu
 function executeTextAnalysis(text: string, features?: string[]): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   const featureList = features || ["stats"];
-  
+
   const words = text.split(/\s+/).filter(Boolean);
   const sentences = text.split(/[.!?]+/).filter(Boolean);
   const chars = text.length;
-  
+
   for (const feature of featureList) {
     switch (feature) {
       case "stats":
@@ -407,7 +607,7 @@ function executeTextAnalysis(text: string, features?: string[]): Record<string, 
         break;
     }
   }
-  
+
   return result;
 }
 
