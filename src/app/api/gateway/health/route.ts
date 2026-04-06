@@ -37,7 +37,7 @@ export async function GET() {
     return NextResponse.json({
       status: "healthy",
       provider: "phoenix-gateway",
-      version: "4.0.0",
+      version: "4.1.0",
       uptime_seconds: Math.floor((Date.now() - getGatewayStartTime()) / 1000),
       providers: providers.map((p) => ({
         name: p.name,

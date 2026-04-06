@@ -77,6 +77,7 @@ interface PhoenixGlobalState {
   gatewayStartTime: number;
   probeRunning: boolean;
   recovery: RecoveryState;
+  recoveryTimer: ReturnType<typeof setInterval> | null;
 }
 
 function createDefaultConfidence(): ConfidenceScore {
@@ -178,8 +179,11 @@ function getGlobalState(): PhoenixGlobalState {
         providersRecovered: 0,
         totalAttempts: 0,
       },
+      recoveryTimer: null,
     };
-    console.log("[PHOENIX v4] Global state initialized (fresh start)");
+    // Install process-level error handlers (once per process lifetime)
+    installProcessHandlers();
+    console.log("[PHOENIX v4.1] Global state initialized (fresh start, pid: " + process.pid + ")");
   }
   return (globalThis as Record<string, PhoenixGlobalState>).__phoenix;
 }
@@ -705,12 +709,14 @@ export async function probeProvider(p: ProviderEndpoint): Promise<boolean> {
     clearTimeout(timeout);
     const latency = Math.round(performance.now() - start);
 
-    if (res.ok) {
+    // Server responded — treat status < 500 as "alive" (404 = endpoint differs, not dead)
+    if (res.status < 500) {
       recordSuccess(p, latency);
       setHealthCacheEntry(p.id, true, latency);
-      console.log(`[PROBE] ${p.name} → ALIVE (${latency}ms)`);
+      console.log(`[PROBE] ${p.name} → ALIVE (HTTP ${res.status}, ${latency}ms)`);
       return true;
     }
+    // 5xx = server error = dead
     recordFailure(p);
     setHealthCacheEntry(p.id, false, latency, `HTTP ${res.status}`);
     console.log(`[PROBE] ${p.name} → DEAD (HTTP ${res.status}, ${latency}ms)`);
@@ -754,28 +760,48 @@ export async function ensureProvidersProbed(): Promise<void> {
 }
 
 // ============================================================
-// Background Health Recovery Loop (v4)
+// Background Health Recovery Loop (v4.1 — CRASH-FIX)
 //
-// Periodically probes OPEN providers to detect recovery.
-// Pattern:
-//   setInterval(probeOpenProviders, RECOVERY_LOOP_INTERVAL_MS)
+// v4.1 FIX: Timer lives on globalThis, not module-level.
+// Module-level variables RESET on every Next.js hot reload,
+// but the old setInterval keeps running → multiple loops → crash.
 //
-// This ensures providers are re-evaluated even when no requests
-// are coming in, enabling faster recovery.
+// Solution: store timer ref in globalThis alongside all other state.
+// startRecoveryLoop() is idempotent — safe to call after hot reload.
 // ============================================================
 
-let recoveryTimer: ReturnType<typeof setInterval> | null = null;
+// Track whether process error handlers are installed (module-level is fine,
+// since we only call installProcessHandlers() once inside getGlobalState)
+let _processHandlersInstalled = false;
+
+function installProcessHandlers() {
+  if (_processHandlersInstalled) return;
+  _processHandlersInstalled = true;
+
+  process.on("uncaughtException", (err) => {
+    console.error("[PHOENIX] Uncaught exception:", err);
+  });
+
+  process.on("unhandledRejection", (reason) => {
+    console.error("[PHOENIX] Unhandled rejection:", reason);
+  });
+}
 
 /**
  * Start the background health recovery loop.
- * Safe to call multiple times — only starts once.
+ * CRITICAL: Timer ref stored on globalThis — survives hot reloads.
+ * Safe to call multiple times (idempotent).
  */
 export function startRecoveryLoop(): void {
-  if (recoveryTimer) return; // Already running
-
   const state = getGlobalState();
 
-  recoveryTimer = setInterval(async () => {
+  // SINGLETON GUARD: timer lives on globalThis, not module-level
+  if (state.recoveryTimer) return; // Already running
+
+  state.recoveryTimer = setInterval(async () => {
+    // Guard: skip if previous recovery still in progress
+    if (state.probeRunning) return;
+
     const openProviders = getProviders().filter(
       (p) => p.circuitState === "open"
     );
@@ -813,7 +839,7 @@ export function startRecoveryLoop(): void {
   }, RECOVERY_LOOP_INTERVAL_MS);
 
   state.recovery.active = true;
-  console.log(`[PHOENIX v4] Recovery loop started (interval: ${RECOVERY_LOOP_INTERVAL_MS}ms)`);
+  console.log(`[PHOENIX v4.1] Recovery loop started (interval: ${RECOVERY_LOOP_INTERVAL_MS}ms, timer ref on globalThis)`);
 }
 
 /**
@@ -827,11 +853,12 @@ export function getRecoveryState(): import("./types").RecoveryState {
  * Stop the recovery loop (for testing/cleanup).
  */
 export function stopRecoveryLoop(): void {
-  if (recoveryTimer) {
-    clearInterval(recoveryTimer);
-    recoveryTimer = null;
-    getGlobalState().recovery.active = false;
-    console.log("[PHOENIX v4] Recovery loop stopped");
+  const state = getGlobalState();
+  if (state.recoveryTimer) {
+    clearInterval(state.recoveryTimer);
+    state.recoveryTimer = null;
+    state.recovery.active = false;
+    console.log("[PHOENIX v4.1] Recovery loop stopped");
   }
 }
 

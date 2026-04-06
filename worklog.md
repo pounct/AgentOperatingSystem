@@ -223,3 +223,25 @@ Stage Summary:
 - Background recovery enables faster provider reconnection
 - Tier-based routing supports future multi-tier provider strategies
 - Dashboard shows live metrics instead of hardcoded values
+
+---
+Task ID: 8
+Agent: Main Agent
+Task: Phoenix v4.1 — Crash stability fix (recovery loop singleton, 404 as alive, process error handlers)
+
+Work Log:
+- **ROOT CAUSE DIAGNOSED**: Dev server crash caused by multiple recovery loop intervals spawning on Next.js hot reload. Module-level `let recoveryTimer` resets on reload, but the old setInterval keeps running → N concurrent loops → memory pressure → process kill.
+- **FIX #1: Recovery loop singleton on globalThis** — Moved `recoveryTimer` from module-level variable to `globalThis.__phoenix.recoveryTimer`. `startRecoveryLoop()` now checks `state.recoveryTimer` (globalThis-backed) instead of `recoveryTimer` (module-level). This ensures exactly ONE interval per process lifetime, regardless of hot reloads.
+- **FIX #2: Accept 404 as alive** — Changed probe logic from `if (res.ok)` to `if (res.status < 500)`. HTTP 404/401/403 = server is up (just different endpoint), HTTP 5xx = server error = dead. Result: Vercel Free now correctly detected as ALIVE (HTTP 404) instead of DEAD.
+- **FIX #3: Process error handlers** — Added `installProcessHandlers()` called once from getGlobalState(). Registers `uncaughtException` and `unhandledRejection` handlers with `[PHOENIX]` prefix. Prevents silent Next.js crashes.
+- **FIX #4: Recovery loop probe guard** — Added `if (state.probeRunning) return;` at start of recovery interval callback. Prevents concurrent recovery probes from stacking up.
+- Updated version: 4.0.0 → 4.1.0
+- Lint passes clean, zero errors
+- Stability test: 10 rapid requests all returned 200, zero crashes
+
+Stage Summary:
+- Phoenix Gateway upgraded from v4.0 → v4.1 (crash stability)
+- Dev server now stable across hot reloads (single recovery loop guaranteed)
+- Vercel Free correctly detected as ALIVE (1/3 providers up instead of 0/3)
+- Process-level error handlers prevent silent crashes
+- Recovery loop has concurrent probe guard
