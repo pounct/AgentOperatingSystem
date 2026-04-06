@@ -28,7 +28,7 @@ import { getScheduler } from "@/lib/agent";
 import { getSupervisorStatus } from "@/lib/runtime-supervisor";
 import { getKernel } from "@/lib/kernel";
 import { getTelemetryStatus } from "@/lib/telemetry";
-import { getExecutionEngine } from "@/lib/execution";
+import { getExecutionEngine, getExecutionGC, DEFAULT_EXECUTION_POLICY } from "@/lib/execution";
 
 export const dynamic = "force-dynamic";
 
@@ -154,7 +154,28 @@ export async function GET() {
           state: s.state,
           health: s.health?.status ?? "unknown",
         })),
-        execution: getExecutionEngine().getStats(),
+        execution: (() => {
+          const engineStatus = getExecutionEngine().getStatus();
+          const stats = engineStatus.stats;
+          const gc = getExecutionGC()?.getStats();
+          return {
+            total_executions: stats.totalExecutions,
+            running_executions: stats.runningExecutions,
+            completed_executions: stats.completedExecutions,
+            failed_executions: stats.failedExecutions,
+            store_size: engineStatus.storeSize,
+            policies: DEFAULT_EXECUTION_POLICY,
+            gc: gc ? {
+              total_sweeps: gc.totalSweeps,
+              total_removed: gc.totalRemoved,
+              total_compacted: gc.totalCompacted,
+              last_sweep_at: gc.lastSweepAt,
+              emergency_threshold: gc.policy.emergencyThreshold,
+              full_retention_ms: gc.policy.fullRetentionMs,
+              summary_retention_ms: gc.policy.summaryRetentionMs,
+            } : null,
+          };
+        })(),
         telemetry: {
           total_events: getTelemetryStatus().totalEvents,
           active_spans: getTelemetryStatus().activeSpans,

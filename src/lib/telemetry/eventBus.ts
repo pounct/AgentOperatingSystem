@@ -5,7 +5,7 @@
 // Maintains a ring buffer of event history for replay and debugging.
 //
 // Every event flows through the bus:
-//   Source → emit(event) → [handler1, handler2, ...] → history ring buffer
+//   Source → emit(event) → history push (sync) → queueMicrotask([handler1, handler2, ...]) (async)
 // ============================================================
 
 import type {
@@ -111,16 +111,71 @@ export class PlatformEventBus {
   }
 
   /**
-   * Emit a platform event to all registered handlers.
+   * Emit a platform event to all registered handlers (non-blocking).
    *
-   * The event is dispatched to matching handlers and pushed to the
-   * history ring buffer. If the history exceeds maxSize, the oldest
-   * event is evicted via shift().
+   * The event is pushed to the history ring buffer synchronously (O(1)).
+   * Handler dispatch is deferred to the next microtask via `queueMicrotask()`,
+   * so the caller is never blocked by handler execution.
+   *
+   * Handler errors are caught individually and logged — they never
+   * propagate back to the caller or affect other handlers.
+   *
+   * Use {@link emitSync} if synchronous dispatch is explicitly needed
+   * (e.g. tests, shutdown sequences).
    *
    * @param event - The complete PlatformEvent to emit
    */
   emit(event: PlatformEvent): void {
-    // Dispatch to all handlers for this event type
+    // Push to history ring buffer synchronously (O(1), fast)
+    this.history.push(event);
+    if (this.history.length > this.maxHistorySize) {
+      this.history.shift();
+    }
+
+    // Snapshot handlers at emit time to avoid concurrent modification
+    // and dispatch asynchronously via queueMicrotask (non-blocking)
+    const typeHandlers = this.handlers.get(event.type);
+    if (typeHandlers) {
+      const handlersSnapshot = Array.from(typeHandlers);
+      queueMicrotask(() => {
+        for (const handler of handlersSnapshot) {
+          try {
+            handler(event);
+          } catch (err) {
+            const errorStr =
+              err instanceof Error ? err.message : String(err);
+            runtimeLog("error", `Event handler error for "${event.type}": ${errorStr}`, {
+              component: "EventBus",
+            });
+          }
+        }
+      });
+    }
+
+    runtimeLog("debug", `Event emitted: "${event.type}" [${event.id}]`, {
+      component: "EventBus",
+    });
+  }
+
+  /**
+   * Emit a platform event with synchronous handler dispatch.
+   *
+   * Identical to {@link emit} except handlers are invoked immediately
+   * in the same call stack. Use sparingly — only when ordering guarantees
+   * are required (e.g. tests, shutdown sequences, initialization).
+   *
+   * The event is still pushed to the history ring buffer before handlers run.
+   *
+   * @param event - The complete PlatformEvent to emit
+   */
+  emitSync(event: PlatformEvent): void {
+    // Push to history ring buffer synchronously
+    this.history.push(event);
+    if (this.history.length > this.maxHistorySize) {
+      this.history.shift();
+    }
+
+    // Dispatch to all handlers synchronously
     const typeHandlers = this.handlers.get(event.type);
     if (typeHandlers) {
       for (const handler of typeHandlers) {
@@ -136,13 +191,7 @@ export class PlatformEventBus {
       }
     }
 
-    // Push to history ring buffer
-    this.history.push(event);
-    if (this.history.length > this.maxHistorySize) {
-      this.history.shift();
-    }
-
-    runtimeLog("debug", `Event emitted: "${event.type}" [${event.id}]`, {
+    runtimeLog("debug", `Event emitted (sync): "${event.type}" [${event.id}]`, {
       component: "EventBus",
     });
   }

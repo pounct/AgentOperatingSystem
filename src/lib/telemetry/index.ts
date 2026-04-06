@@ -13,7 +13,7 @@
 // globalThis singleton pattern (survives HMR in development).
 // ============================================================
 
-import type { TelemetryStatus, PlatformEventType } from "@/lib/platform/types";
+import type { TelemetryStatus, PlatformEventType, PlatformEvent } from "@/lib/platform/types";
 import { runtimeLog } from "@/lib/runtime-supervisor";
 import { PlatformEventBus } from "./eventBus";
 import { ExecutionTracer } from "./tracer";
@@ -176,6 +176,24 @@ export function getTelemetryStatus(): TelemetryStatus {
     topSlowOperations: slowOps.slice(0, 5),
     uptimeSeconds,
   };
+}
+
+// ── emitEvent — Primary API for external modules ──────────
+
+/**
+ * Emit a platform event through the event bus (non-blocking).
+ *
+ * This is the primary API for external modules (e.g. the Execution Engine)
+ * to emit events without directly importing the event bus singleton.
+ *
+ * Handler dispatch is deferred via `queueMicrotask()` so the caller
+ * is never blocked. See {@link PlatformEventBus.emit} for details.
+ *
+ * @param event - The complete PlatformEvent to emit
+ */
+export function emitEvent(event: PlatformEvent): void {
+  const bus = getEventBus();
+  bus.emit(event);
 }
 
 // ── Re-exports ─────────────────────────────────────────────

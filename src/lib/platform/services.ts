@@ -15,7 +15,7 @@ import type {
 import { runtimeLog } from "@/lib/runtime-supervisor";
 import { initSupervisor } from "@/lib/runtime-supervisor";
 import { initTelemetry, getTelemetryStatus } from "@/lib/telemetry";
-import { initExecutionEngine, getExecutionEngine } from "@/lib/execution";
+import { initExecutionEngine, getExecutionEngine, initExecutionGC, getExecutionGC } from "@/lib/execution";
 import { getAgentStats, getRuntimeStatus, getMemoryStats } from "@/lib/agent";
 import { initScheduler, getScheduler } from "@/lib/agent";
 
@@ -85,7 +85,15 @@ const executionEngineService: PlatformService = {
     description: "Execution lifecycle, state machine, step orchestration",
   },
   init() {
-    initExecutionEngine();
+    const engine = initExecutionEngine();
+    // Initialize and start the execution GC with the engine's store
+    initExecutionGC(engine.getStore());
+  },
+  async start() {
+    const gc = getExecutionGC();
+    if (gc) {
+      gc.start();
+    }
   },
   getStatus(): ServiceHealth {
     const engine = getExecutionEngine();

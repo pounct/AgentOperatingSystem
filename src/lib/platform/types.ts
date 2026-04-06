@@ -89,6 +89,30 @@ export interface ServiceInstanceStatus {
 }
 
 // ════════════════════════════════════════════════════════════
+// EXECUTION POLICY — Limits & Budget
+// ════════════════════════════════════════════════════════════
+
+/** Execution policy — defines resource limits for a single execution */
+export interface ExecutionPolicy {
+  /** Maximum wall-clock time for execution (ms). Default: 5 minutes */
+  maxRuntimeMs: number;
+  /** Maximum number of steps. Default: 50 */
+  maxSteps: number;
+  /** Maximum input tokens. Default: 100,000 */
+  maxInputTokens: number;
+  /** Maximum output tokens. Default: 50,000 */
+  maxOutputTokens: number;
+  /** Maximum tool calls per step. Default: 10 */
+  maxToolCallsPerStep: number;
+  /** Maximum tool calls total. Default: 100 */
+  maxToolCallsTotal: number;
+  /** Maximum retries per step. Default: 3 */
+  maxRetriesPerStep: number;
+  /** Maximum cost per execution in USD. Default: 1.00 */
+  maxCostUsd: number;
+}
+
+// ════════════════════════════════════════════════════════════
 // EXECUTION TYPES — Execution Engine
 // ════════════════════════════════════════════════════════════
 
@@ -142,6 +166,17 @@ export interface ExecutionRecord {
   };
   /** Steps detail */
   steps: ExecutionStepRecord[];
+  /** True when step details have been stripped by GC compaction */
+  compacted?: boolean;
+  /** Execution policy applied to this execution (defaults used if absent) */
+  policy?: Partial<ExecutionPolicy>;
+  /** Policy violation details if execution was auto-failed due to a policy breach */
+  policyViolation?: {
+    policy: string;
+    limit: number;
+    actual: number;
+    timestamp: number;
+  };
 }
 
 /** A single step within an execution */

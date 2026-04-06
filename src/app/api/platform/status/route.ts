@@ -8,7 +8,7 @@ import { NextResponse } from "next/server";
 import { ensurePlatformInitialized } from "@/lib/platform";
 import { getKernel } from "@/lib/kernel";
 import { getTelemetryStatus } from "@/lib/telemetry";
-import { getExecutionEngine } from "@/lib/execution";
+import { getExecutionEngine, getExecutionGC, DEFAULT_EXECUTION_POLICY } from "@/lib/execution";
 import { getSupervisorStatus } from "@/lib/runtime-supervisor";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +21,8 @@ export async function GET() {
     const kernelStatus = kernel.getStatus();
     const telemetryStatus = getTelemetryStatus();
     const engine = getExecutionEngine();
-    const executionStats = engine.getStats();
+    const engineStatus = engine.getStatus();
+    const executionStats = engineStatus.stats;
     const supervisorStatus = getSupervisorStatus();
 
     return NextResponse.json({
@@ -53,6 +54,12 @@ export async function GET() {
         totalStepsExecuted: executionStats.totalStepsExecuted,
         averageDurationMs: executionStats.averageDurationMs,
         totalTokensUsed: executionStats.totalTokensUsed,
+        storeSize: engineStatus.storeSize,
+        runningCount: engineStatus.runningCount,
+        policies: {
+          defaults: DEFAULT_EXECUTION_POLICY,
+        },
+        gc: getExecutionGC()?.getStats() ?? null,
       },
       telemetry: telemetryStatus,
       supervisor: {

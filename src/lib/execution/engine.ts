@@ -21,10 +21,13 @@ import type {
   ExecutionQuery,
   ExecutionStats,
   ExecutionContext,
+  ExecutionPolicy,
   PlatformEvent,
   PlatformEventType,
 } from "@/lib/platform/types";
 import { ExecutionStore } from "./store";
+import { ExecutionPolicyEnforcer } from "./policies";
+import type { PolicyViolation } from "./policies";
 import { createExecutionContext } from "./context";
 import { runtimeLog } from "@/lib/runtime-supervisor";
 
@@ -100,6 +103,8 @@ interface CreateExecutionParams {
   goal: string;
   strategy?: ExecutionStrategy;
   totalSteps?: number;
+  /** Optional per-execution policy overrides (merged with defaults) */
+  policy?: Partial<ExecutionPolicy>;
 }
 
 /** Global singleton key */
@@ -120,8 +125,12 @@ export class ExecutionEngine {
   /** Internal execution record store */
   private store: ExecutionStore;
 
+  /** Policy enforcer — checks execution limits at step boundaries */
+  private policyEnforcer: ExecutionPolicyEnforcer;
+
   constructor(store?: ExecutionStore) {
     this.store = store ?? new ExecutionStore();
+    this.policyEnforcer = new ExecutionPolicyEnforcer(this.store);
   }
 
   // ══════════════════════════════════════════════════════════
@@ -136,6 +145,12 @@ export class ExecutionEngine {
    */
   async createExecution(params: CreateExecutionParams): Promise<ExecutionRecord> {
     const now = Date.now();
+
+    // Validate policy overrides if provided
+    if (params.policy) {
+      ExecutionPolicyEnforcer.validatePolicy(params.policy);
+    }
+
     const record: ExecutionRecord = {
       id: crypto.randomUUID(),
       sessionId: params.sessionId,
@@ -152,6 +167,7 @@ export class ExecutionEngine {
       startedAt: null,
       completedAt: null,
       steps: [],
+      policy: params.policy,
     };
 
     this.store.create(record);
@@ -479,6 +495,13 @@ export class ExecutionEngine {
 
     if (record.status !== "EXECUTING") return null;
 
+    // ── Policy check BEFORE allowing step to start ──
+    const violation = this.policyEnforcer.check(executionId);
+    if (violation) {
+      await this.handlePolicyViolation(executionId, violation, record);
+      return this.store.get(executionId);
+    }
+
     const stepIndex = record.steps.findIndex((s) => s.id === stepId);
     if (stepIndex === -1) return null;
 
@@ -575,6 +598,13 @@ export class ExecutionEngine {
         outputLength: output.length,
         tokensUsed: tokensUsed ?? { input: 0, output: 0 },
       }, stepDuration);
+
+      // ── Policy check AFTER updating tokens/steps ──
+      const violation = this.policyEnforcer.check(executionId);
+      if (violation) {
+        await this.handlePolicyViolation(executionId, violation, updated);
+        return this.store.get(executionId);
+      }
     }
 
     return updated;
@@ -670,6 +700,16 @@ export class ExecutionEngine {
   }
 
   /**
+   * Get the underlying execution record store.
+   * Used by subsystems like ExecutionGC that need direct store access.
+   *
+   * @returns The ExecutionStore instance
+   */
+  getStore(): ExecutionStore {
+    return this.store;
+  }
+
+  /**
    * Get the current engine status including running count and store size.
    *
    * @returns Engine status snapshot
@@ -684,6 +724,20 @@ export class ExecutionEngine {
       storeSize: this.store.count(),
       stats: this.store.getStats(),
     };
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // POLICY ENFORCEMENT
+  // ══════════════════════════════════════════════════════════
+
+  /**
+   * Get the policy enforcer instance.
+   * Allows callers to check budgets and policies for specific executions.
+   *
+   * @returns The ExecutionPolicyEnforcer instance
+   */
+  getPolicyEnforcer(): ExecutionPolicyEnforcer {
+    return this.policyEnforcer;
   }
 
   // ══════════════════════════════════════════════════════════
@@ -702,6 +756,68 @@ export class ExecutionEngine {
       executionId: record.id,
       sessionId: record.sessionId,
       stepId,
+    });
+  }
+
+  /**
+   * Handle a policy violation by auto-failing the execution
+   * with a descriptive error message and storing the violation
+   * details on the record.
+   *
+   * Emits telemetry events for observability.
+   *
+   * @param executionId - The execution ID that violated policy
+   * @param violation - The policy violation details
+   * @param record - The current execution record (for context building)
+   */
+  private async handlePolicyViolation(
+    executionId: string,
+    violation: PolicyViolation,
+    record: ExecutionRecord
+  ): Promise<void> {
+    const errorMessage = violation.toString();
+    const now = Date.now();
+    const durationMs = record.startedAt ? now - record.startedAt : 0;
+
+    runtimeLog("error", `Policy violation detected: ${errorMessage}`, {
+      component: "ExecutionEngine",
+      sessionId: record.sessionId,
+    });
+
+    // Store violation details on the execution record
+    this.store.update(executionId, {
+      status: "FAILED",
+      error: errorMessage,
+      completedAt: now,
+      durationMs,
+      policyViolation: {
+        policy: violation.policy,
+        limit: violation.limit,
+        actual: violation.actual,
+        timestamp: violation.timestamp,
+      },
+    });
+
+    // Emit telemetry event for the policy violation
+    const ctx = this.buildContext(record);
+    await emitEvent("execution.failed", ctx, {
+      error: errorMessage,
+      reason: "POLICY_VIOLATION",
+      policy: violation.policy,
+      limit: violation.limit,
+      actual: violation.actual,
+      durationMs,
+      completedSteps: record.completedSteps,
+    }, durationMs);
+
+    // Also emit a state.changed event for the policy enforcement
+    await emitEvent("state.changed", ctx, {
+      action: "policy_violation",
+      violation: {
+        policy: violation.policy,
+        limit: violation.limit,
+        actual: violation.actual,
+      },
     });
   }
 }
