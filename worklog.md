@@ -227,3 +227,37 @@ Stage Summary:
 - All 7 files total 754 lines of well-separated concerns
 - Follows Agent OS dashboard pattern: Overview, Stats, DAG, Scheduler, Memory modules
 - Catch blocks now provide proper error logging for future debugging
+
+---
+Task ID: 4
+Agent: Main Orchestrator
+Task: Runtime Supervisor + Process Guards + Loop Registry
+
+Work Log:
+- Diagnosed root cause of process instability: background loops (recovery 30s, scheduler 500ms, probes) with unguarded async callbacks → unhandled exceptions kill Node process silently
+- Created `src/lib/runtime-supervisor.ts` (~280 lines) — Runtime Supervisor with:
+  - `initSupervisor()` — installs crash guards + SIGTERM/SIGINT handlers (idempotent)
+  - `registerLoop(name, fn, intervalMs, options)` — wraps async loop functions in try/catch guards, tracks metrics (totalRuns, totalErrors, lastRunAt, lastErrorAt), supports autoRestart
+  - `startLoop()` / `stopLoop()` / `stopAllLoops()` — managed loop lifecycle
+  - `onShutdown(name, fn)` — graceful shutdown hooks (executed sequentially)
+  - `shutdown()` — stops all loops → runs shutdown hooks → logs summary
+  - `runtimeLog(level, message, context)` — structured runtime logger with component/session/step/request context
+  - `getSupervisorStatus()` — observability endpoint for health API
+  - Crash log ring buffer (max 50 entries) tracking uncaughtException + unhandledRejection
+- Replaced `installProcessHandlers()` in ollama-free.ts with supervisor delegation
+- Replaced raw `setInterval(async () => { ... })` in recovery loop with `registerLoop("recovery", ..., 30000, { autoRestart: true })`
+- Replaced raw `setInterval(() => { void processQueue() }, 500)` in scheduler with `registerLoop("scheduler", ..., 500, { autoRestart: true })`
+- Added Prisma stability guard: `db.$on('error', ...)` + `beforeExit` disconnect hook
+- Updated health endpoint to expose supervisor status (pid, uptime, crashes, loop metrics)
+- Replaced scattered `console.log/warn/error` in recovery/scheduler with structured `runtimeLog()`
+- Lint clean (zero warnings/errors)
+- **10/10 HTTP 200 stability test passed** — process alive, 0 crashes, recovery loop 0 errors, scheduler 20 runs 0 errors
+
+Stage Summary:
+- Process lifecycle instability FIXED — all background loops now crash-safe via supervisor
+- Recovery loop: autoRestart=true, guarded async execution, error metrics tracked
+- Scheduler loop: autoRestart=true, guarded processQueue, error metrics tracked
+- Prisma: error events caught, graceful disconnect on process exit
+- Structured logging: `[timestamp] [LEVEL] [Component] [ctx] message` format
+- SIGTERM/SIGINT → graceful shutdown (stop loops → run hooks → exit)
+- Phoenix v7.1 = Agent Runtime Beta with runtime robustness layer

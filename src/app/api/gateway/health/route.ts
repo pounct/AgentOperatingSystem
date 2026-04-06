@@ -24,6 +24,7 @@ import {
   getMemoryStats,
 } from "@/lib/agent";
 import { getScheduler } from "@/lib/agent";
+import { getSupervisorStatus } from "@/lib/runtime-supervisor";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,7 @@ export async function GET() {
     const tools = getAllTools();
     const scheduler = getScheduler();
     const memoryStats = getMemoryStats();
+    const supervisor = getSupervisorStatus();
 
     return NextResponse.json({
       status: "healthy",
@@ -116,6 +118,19 @@ export async function GET() {
           persistence: "persistence" in memoryStats ? memoryStats.persistence : { adapter: "hybrid" },
         },
         scheduler: scheduler ? scheduler.getStats() : null,
+      },
+      supervisor: {
+        pid: supervisor.pid,
+        uptime_seconds: supervisor.uptimeSeconds,
+        initialized: supervisor.initialized,
+        recent_crashes: supervisor.recentCrashes,
+        loops: supervisor.loops.map((l) => ({
+          name: l.name,
+          running: l.running,
+          total_runs: l.totalRuns,
+          total_errors: l.totalErrors,
+          interval_ms: l.intervalMs,
+        })),
       },
     });
   } catch (error) {

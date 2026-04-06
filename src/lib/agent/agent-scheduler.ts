@@ -15,6 +15,7 @@ import type {
   SchedulerStats,
 } from "./types";
 import { DEFAULT_SCHEDULER_CONFIG } from "./types";
+import { registerLoop, startLoop, stopLoop, runtimeLog } from "@/lib/runtime-supervisor";
 
 // ── Execution callback type ──────────────────────────────────
 type ExecuteCallback = (
@@ -157,7 +158,7 @@ export class AgentScheduler {
   /**
    * Start the processing loop.
    *
-   * Begins an interval that calls `processQueue()` every 500 ms.
+   * Registers with the Runtime Supervisor for auto-guarded execution.
    * If already running this is a no-op.
    */
   start(): void {
@@ -168,11 +169,26 @@ export class AgentScheduler {
     // Prune stale timestamps from previous runs
     this.pruneStaleTimestamps();
 
-    this.intervalHandle = setInterval(() => {
-      if (!this.paused) {
-        void this.processQueue();
-      }
-    }, 500);
+    // Register with supervisor for crash-safe execution
+    const loopName = "scheduler";
+    registerLoop(
+      loopName,
+      async () => {
+        if (!this.paused) {
+          try {
+            await this.processQueue();
+          } catch (err) {
+            const errorStr = err instanceof Error ? err.message : String(err);
+            runtimeLog("error", `Scheduler processQueue error: ${errorStr}`, { component: "Scheduler" });
+          }
+        }
+      },
+      500,
+      { autoRestart: true }
+    );
+    startLoop(loopName);
+
+    runtimeLog("info", "Scheduler processing loop started (interval: 500ms)", { component: "Scheduler" });
   }
 
   /**
@@ -197,15 +213,14 @@ export class AgentScheduler {
   }
 
   /**
-   * Stop the scheduler entirely. Clears the interval and resets processing state.
+   * Stop the scheduler entirely. Clears the supervisor loop and resets processing state.
    */
   stop(): void {
-    if (this.intervalHandle !== null) {
-      clearInterval(this.intervalHandle);
-      this.intervalHandle = null;
-    }
+    stopLoop("scheduler");
+    this.intervalHandle = null;
     this.processing = false;
     this.paused = false;
+    runtimeLog("info", "Scheduler stopped", { component: "Scheduler" });
   }
 
   // ── Monitoring ─────────────────────────────────────────────

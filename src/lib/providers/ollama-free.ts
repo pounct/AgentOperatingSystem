@@ -1,5 +1,5 @@
 /**
- * Phoenix Provider Adapter — OllamaFreeAPI v6.0
+ * Phoenix Provider Adapter — OllamaFreeAPI v7.1
  *
  * Abstracts the OllamaFreeAPI provider behind a unified interface.
  * Handles: circuit breaker (full state machine), confidence scoring,
@@ -33,6 +33,7 @@
  */
 
 import type { ProviderEndpoint, ProviderTier, ConfidenceScore, CircuitBreakerHistory } from "./types";
+import { initSupervisor, registerLoop, startLoop, stopLoop, runtimeLog } from "@/lib/runtime-supervisor";
 
 // ============================================================
 // Constants
@@ -296,9 +297,9 @@ function getGlobalState(): PhoenixGlobalState {
         byProvider: {},
       },
     };
-    // Install process-level error handlers (once per process lifetime)
-    installProcessHandlers();
-    console.log("[PHOENIX v6.0] Global state initialized (fresh start, pid: " + process.pid + ")");
+    // Initialize Runtime Supervisor (crash guards, signal handlers)
+    ensureSupervisorInitialized();
+    runtimeLog("info", "Global state initialized (fresh start)", { component: "Phoenix" });
   }
   return (globalThis as unknown as Record<string, PhoenixGlobalState>).__phoenix;
 }
@@ -1032,21 +1033,15 @@ export function getCostTracker(): CostTracker {
 // startRecoveryLoop() is idempotent — safe to call after hot reload.
 // ============================================================
 
-// Track whether process error handlers are installed (module-level is fine,
-// since we only call installProcessHandlers() once inside getGlobalState)
-let _processHandlersInstalled = false;
+// Process error handlers are now managed by the Runtime Supervisor (runtime-supervisor.ts)
+// We initialize the supervisor on first global state access.
 
-function installProcessHandlers() {
-  if (_processHandlersInstalled) return;
-  _processHandlersInstalled = true;
+let _supervisorInitialized = false;
 
-  process.on("uncaughtException", (err) => {
-    console.error("[PHOENIX] Uncaught exception:", err);
-  });
-
-  process.on("unhandledRejection", (reason) => {
-    console.error("[PHOENIX] Unhandled rejection:", reason);
-  });
+function ensureSupervisorInitialized() {
+  if (_supervisorInitialized) return;
+  _supervisorInitialized = true;
+  initSupervisor();
 }
 
 /**
@@ -1058,63 +1053,65 @@ function installProcessHandlers() {
 export function startRecoveryLoop(): void {
   const state = getGlobalState();
 
-  // SINGLETON GUARD: timer lives on globalThis, not module-level
-  if (state.recoveryTimer) return; // Already running
+  // SINGLETON GUARD: use supervisor loop registry
+  if (state.recovery.active) return;
 
-  state.recoveryTimer = setInterval(async () => {
-    // Guard: skip if previous recovery still in progress
-    if (state.probeRunning) return;
+  // Register the recovery loop with the supervisor (auto-guarded)
+  registerLoop(
+    "recovery",
+    async () => {
+      // Guard: skip if previous recovery still in progress
+      if (state.probeRunning) return;
 
-    const openProviders = getProviders().filter(
-      (p) => p.circuitState === "open"
-    );
+      const openProviders = getProviders().filter(
+        (p) => p.circuitState === "open"
+      );
 
-    // Also re-probe stale cache entries
-    const staleProviders = getProviders().filter(
-      (p) => {
-        const cached = getHealthCacheEntry(p.id);
-        return cached === null; // Cache expired or never probed
-      }
-    );
-
-    const targets = [...new Set([...openProviders, ...staleProviders])];
-    if (targets.length === 0) return;
-
-    state.recovery.totalAttempts++;
-    state.recovery.lastRunAt = Date.now();
-
-    // v4.2: Compute jitter for this cycle
-    const jitter = Math.floor(Math.random() * PROBE_JITTER_MS);
-    state.recovery.jitterMs = jitter;
-
-    console.log(`[RECOVERY] Probing ${targets.length} provider(s) (jitter: +${jitter}ms): ${targets.map((t) => t.name).join(", ")}`);
-
-    // v4.2: Apply base jitter before starting probes
-    await new Promise((resolve) => setTimeout(resolve, jitter));
-
-    for (const p of targets) {
-      // v4.2: Per-provider jitter to stagger probes
-      const perProviderJitter = Math.floor(Math.random() * 1000);
-      await new Promise((resolve) => setTimeout(resolve, perProviderJitter));
-
-      // Force circuit transition check before probing
-      updateCircuitBreaker(p);
-
-      try {
-        // v4.2: Run probe through request queue
-        const alive = await withQueue(() => probeProvider(p));
-        if (alive && p.circuitState === "half_open") {
-          state.recovery.providersRecovered++;
-          console.log(`[RECOVERY] ${p.name} recovered! (total: ${state.recovery.providersRecovered})`);
+      // Also re-probe stale cache entries
+      const staleProviders = getProviders().filter(
+        (p) => {
+          const cached = getHealthCacheEntry(p.id);
+          return cached === null;
         }
-      } catch {
-        // Probe failed, circuit breaker handles it
-      }
-    }
-  }, RECOVERY_LOOP_INTERVAL_MS);
+      );
 
+      const targets = [...new Set([...openProviders, ...staleProviders])];
+      if (targets.length === 0) return;
+
+      state.recovery.totalAttempts++;
+      state.recovery.lastRunAt = Date.now();
+
+      const jitter = Math.floor(Math.random() * PROBE_JITTER_MS);
+      state.recovery.jitterMs = jitter;
+
+      runtimeLog("info", `Probing ${targets.length} provider(s) (jitter: +${jitter}ms): ${targets.map((t) => t.name).join(", ")}`, { component: "Recovery" });
+
+      await new Promise((resolve) => setTimeout(resolve, jitter));
+
+      for (const p of targets) {
+        const perProviderJitter = Math.floor(Math.random() * 1000);
+        await new Promise((resolve) => setTimeout(resolve, perProviderJitter));
+
+        updateCircuitBreaker(p);
+
+        try {
+          const alive = await withQueue(() => probeProvider(p));
+          if (alive && p.circuitState === "half_open") {
+            state.recovery.providersRecovered++;
+            runtimeLog("info", `${p.name} recovered! (total: ${state.recovery.providersRecovered})`, { component: "Recovery" });
+          }
+        } catch {
+          // Probe failed, circuit breaker handles it
+        }
+      }
+    },
+    RECOVERY_LOOP_INTERVAL_MS,
+    { autoRestart: true }
+  );
+
+  startLoop("recovery");
   state.recovery.active = true;
-  console.log(`[PHOENIX v6.0] Recovery loop started (interval: ${RECOVERY_LOOP_INTERVAL_MS}ms, jitter: 0-${PROBE_JITTER_MS}ms, queue: max ${MAX_CONCURRENT_REQUESTS})`);
+  runtimeLog("info", `Recovery loop started (interval: ${RECOVERY_LOOP_INTERVAL_MS}ms, jitter: 0-${PROBE_JITTER_MS}ms, queue: max ${MAX_CONCURRENT_REQUESTS})`, { component: "Recovery" });
 }
 
 /**
@@ -1129,12 +1126,9 @@ export function getRecoveryState(): import("./types").RecoveryState {
  */
 export function stopRecoveryLoop(): void {
   const state = getGlobalState();
-  if (state.recoveryTimer) {
-    clearInterval(state.recoveryTimer);
-    state.recoveryTimer = null;
-    state.recovery.active = false;
-    console.log("[PHOENIX v6.0] Recovery loop stopped");
-  }
+  stopLoop("recovery");
+  state.recovery.active = false;
+  runtimeLog("info", "Recovery loop stopped", { component: "Recovery" });
 }
 
 // ============================================================
