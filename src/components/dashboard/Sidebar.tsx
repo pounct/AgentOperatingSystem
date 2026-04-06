@@ -18,11 +18,13 @@ import {
   Zap,
   Shield,
   Activity,
+  Bot,
 } from "lucide-react";
 import Image from "next/image";
 
 export type NavSection =
   | "overview"
+  | "agent-runtime"
   | "runtime-os"
   | "execution-layer"
   | "providers"
@@ -54,6 +56,7 @@ const navGroups: {
     label: "Core",
     items: [
       { id: "overview", label: "Overview", icon: LayoutDashboard },
+      { id: "agent-runtime", label: "Agent Runtime", icon: Bot },
       { id: "providers", label: "Providers", icon: Server },
       { id: "models", label: "Models", icon: Cpu },
       { id: "playground", label: "API Playground", icon: Terminal },

@@ -17,6 +17,7 @@ import { RuntimeOSDashboard } from "@/components/dashboard/RuntimeOS";
 import { AICloudKernel } from "@/components/dashboard/AICloudKernel";
 import { ApiPlayground } from "@/components/dashboard/ApiPlayground";
 import { ResilienceEngine } from "@/components/dashboard/ResilienceEngine";
+import { AgentRuntime } from "@/components/dashboard/AgentRuntime";
 import { Button } from "@/components/ui/button";
 import { DEMO_API_KEYS } from "@/lib/phoenix-api";
 import { Moon, Sun, Key, Github, ExternalLink, Menu } from "lucide-react";
@@ -25,6 +26,7 @@ import { motion, AnimatePresence } from "framer-motion";
 
 const sectionTitles: Record<NavSection, string> = {
   overview: "Overview",
+  "agent-runtime": "Agent Runtime",
   "runtime-os": "Runtime OS",
   "execution-layer": "Execution Layer",
   providers: "Providers",
@@ -77,6 +79,8 @@ export default function Dashboard() {
     switch (activeSection) {
       case "overview":
         return <Overview apiKey={apiKey} />;
+      case "agent-runtime":
+        return <AgentRuntime />;
       case "runtime-os":
         return <RuntimeOSDashboard />;
       case "execution-layer":
@@ -234,7 +238,7 @@ export default function Dashboard() {
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="font-medium">Phoenix Runtime OS</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
-                <span>v5.0</span>
+                <span>v6.0</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
                 <span>Agent Runtime</span>
               </div>

@@ -1,11 +1,11 @@
 /**
- * Phoenix Provider Adapter — Index v5.0
+ * Phoenix Provider Adapter — Index v6.0
  *
  * Central export point for all provider adapters.
  * Currently: OllamaFreeAPI only.
  * Future: OpenRouter, Local Ollama, vLLM, etc.
  *
- * v5.0 Agent Runtime Exports:
+ * v6.0 Agent Runtime Exports:
  *   - Structured logging with request IDs and decision paths
  *   - Cost tracking (per-model, per-provider token accumulation)
  *   - Enhanced smart routing with cost awareness
@@ -121,6 +121,7 @@ export type {
   RequestMetrics,
   RecoveryState,
   RequestQueueStats,
-  StructuredLogEntry,
-  CostTracker,
 } from "./types";
+
+// Re-export types defined in ollama-free.ts (not types.ts)
+export type { StructuredLogEntry, CostTracker } from "./ollama-free";

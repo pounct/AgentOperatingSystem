@@ -1,5 +1,5 @@
 /**
- * Phoenix Provider Adapter — OllamaFreeAPI v5.0
+ * Phoenix Provider Adapter — OllamaFreeAPI v6.0
  *
  * Abstracts the OllamaFreeAPI provider behind a unified interface.
  * Handles: circuit breaker (full state machine), confidence scoring,
@@ -8,10 +8,10 @@
  * structured logging, cost tracking.
  *
  * Architecture:
- *   Gateway = providers abstraction only
- *   Phoenix = orchestration brain
+ *   Agent Core → Gateway (providers abstraction) → Phoenix → UI
  *
- * v5.0 Agent Runtime Evolution:
+ * v6.0 Agent Runtime Evolution:
+ *   - Agent Core: Task planner, tool registry, memory layer, reflection loop
  *   - Structured logging: request IDs, provider IDs, latency, decision paths
  *   - Cost tracking: per-request token counting and cost accumulation
  *   - Enhanced smart routing: adaptive model selection with cost awareness
@@ -273,6 +273,7 @@ function getGlobalState(): PhoenixGlobalState {
         lastRunAt: 0,
         providersRecovered: 0,
         totalAttempts: 0,
+        jitterMs: 0,
       },
       recoveryTimer: null,
       requestQueue: {
@@ -297,9 +298,9 @@ function getGlobalState(): PhoenixGlobalState {
     };
     // Install process-level error handlers (once per process lifetime)
     installProcessHandlers();
-    console.log("[PHOENIX v5.0] Global state initialized (fresh start, pid: " + process.pid + ")");
+    console.log("[PHOENIX v6.0] Global state initialized (fresh start, pid: " + process.pid + ")");
   }
-  return (globalThis as Record<string, PhoenixGlobalState>).__phoenix;
+  return (globalThis as unknown as Record<string, PhoenixGlobalState>).__phoenix;
 }
 
 // ============================================================
@@ -1113,7 +1114,7 @@ export function startRecoveryLoop(): void {
   }, RECOVERY_LOOP_INTERVAL_MS);
 
   state.recovery.active = true;
-  console.log(`[PHOENIX v4.2] Recovery loop started (interval: ${RECOVERY_LOOP_INTERVAL_MS}ms, jitter: 0-${PROBE_JITTER_MS}ms, queue: max ${MAX_CONCURRENT_REQUESTS})`);
+  console.log(`[PHOENIX v6.0] Recovery loop started (interval: ${RECOVERY_LOOP_INTERVAL_MS}ms, jitter: 0-${PROBE_JITTER_MS}ms, queue: max ${MAX_CONCURRENT_REQUESTS})`);
 }
 
 /**
@@ -1132,7 +1133,7 @@ export function stopRecoveryLoop(): void {
     clearInterval(state.recoveryTimer);
     state.recoveryTimer = null;
     state.recovery.active = false;
-    console.log("[PHOENIX v4.2] Recovery loop stopped");
+    console.log("[PHOENIX v6.0] Recovery loop stopped");
   }
 }
 
