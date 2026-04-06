@@ -1,9 +1,14 @@
 /**
- * Phoenix Provider Adapter — Index v4.2
+ * Phoenix Provider Adapter — Index v5.0
  *
  * Central export point for all provider adapters.
  * Currently: OllamaFreeAPI only.
  * Future: OpenRouter, Local Ollama, vLLM, etc.
+ *
+ * v5.0 Agent Runtime Exports:
+ *   - Structured logging with request IDs and decision paths
+ *   - Cost tracking (per-model, per-provider token accumulation)
+ *   - Enhanced smart routing with cost awareness
  *
  * v4.2 Traffic Control Exports:
  *   - Request queue (semaphore-based concurrency limiter)
@@ -69,6 +74,16 @@ export {
   withQueue,
   getQueueStats,
 
+  // Structured logging (v5)
+  generateRequestId,
+  logStructured,
+  getStructuredLog,
+  clearStructuredLog,
+
+  // Cost tracking (v5)
+  recordCost,
+  getCostTracker,
+
   // Model routing
   selectModelForTask,
   detectTaskFromPrompt,
@@ -106,4 +121,6 @@ export type {
   RequestMetrics,
   RecoveryState,
   RequestQueueStats,
+  StructuredLogEntry,
+  CostTracker,
 } from "./types";

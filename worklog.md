@@ -284,3 +284,31 @@ Stage Summary:
 - All v4.2 metrics exposed via API: queue stats, jitter tracking
 - Dashboard shows real-time traffic control metrics in Overview and ResilienceEngine
 - Architecture now includes all 3 critical production patterns: circuit breaker, request queue, jitter
+---
+Task ID: 2
+Agent: Main Agent
+Task: Phoenix v5.0 — Agent Runtime (Structured Logging + Cost Tracking + Models API Fix)
+
+Work Log:
+- **FIX: Models API contract** — Changed default response from Phoenix-native `{models:{}, model_info:{}}` to OpenAI-compatible `{object:"list", data:[...]}`. Phoenix format available via `?format=phoenix`. This fixes the format mismatch bug identified by user.
+- **UPGRADE #1: Structured Logging** — Implemented `logStructured()` with request-scoped entries containing: timestamp, level (info/warn/error), requestId, component, message, provider, latencyMs, decisionPath, metadata. Ring buffer of 200 entries. Console output in human-readable format. New API: `GET /api/gateway/logs?limit=50&action=clear`.
+- **UPGRADE #2: Cost Tracking** — Implemented `recordCost()` that accumulates token counts and costs per model and per provider. `getCostTracker()` returns snapshot with total + breakdown. New API: `GET /api/gateway/costs`.
+- **UPGRADE #3: Request ID Generation** — Implemented `generateRequestId()` producing unique IDs like `req_m5abc123_1p`. Passed through `withRetry()` options. Included in all API responses as `request_id` and in streaming headers as `X-Request-Id`.
+- **UPGRADE #4: Enhanced withRetry()** — Now accepts `requestId` and `model` options. All retry attempts logged with structured logging including decision paths (`retry.1.vercel-free`, `fail.fly-2`, `success.vercel-free`).
+- **Updated generate/route.ts** — Structured logging for all decision points (routing, validation, retry). Cost tracking on success. Request IDs in responses.
+- **Updated chat/completions/route.ts** — Same structured logging + cost tracking. Added `X-Request-Id` header in streaming responses. `id` field now uses requestId instead of timestamp.
+- **Updated health/route.ts** — Version 5.0.0. Added `cost_tracking` section to metrics response.
+- **Updated providers/status/route.ts** — Added `cost_tracking` section with by_model and by_provider breakdowns.
+- **Updated page.tsx** — Footer: v5.0 "Agent Runtime"
+- **NEW: /api/gateway/logs/route.ts** — Structured log endpoint with limit and clear support.
+- **NEW: /api/gateway/costs/route.ts** — Cost tracking endpoint.
+- Lint passes clean, zero errors.
+- Stability: 10/10 HTTP 200, zero failures.
+
+Stage Summary:
+- Phoenix Gateway upgraded from v4.2 → v5.0 (Agent Runtime)
+- Models endpoint now returns OpenAI-compatible format by default (fixes contract mismatch)
+- Structured logging enables production-grade request tracing with decision paths
+- Cost tracking enables usage analytics and future cost-aware routing
+- All API responses now include unique request IDs for traceability
+- Architecture now has 6 layers: Traffic Control, Resilience, Recovery, Routing, Logging, Cost

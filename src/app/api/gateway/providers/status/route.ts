@@ -2,8 +2,8 @@
  * GET /api/gateway/providers/status
  *
  * Returns provider health, dynamic scoring, confidence scores,
- * tier information, fallback chain, cache/recovery status, and queue metrics.
- * v4.2: request queue stats, probe jitter, traffic control.
+ * tier information, fallback chain, cache/recovery status, queue metrics, and costs.
+ * v5: structured logging, cost tracking, traffic control.
  */
 
 import { NextResponse } from "next/server";
@@ -17,6 +17,7 @@ import {
   startRecoveryLoop,
   getRecoveryState,
   getQueueStats,
+  getCostTracker,
 } from "@/lib/providers";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +32,7 @@ export async function GET() {
     const cacheStats = getHealthCacheStats();
     const metrics = getRequestMetrics();
     const recovery = getRecoveryState();
+    const costs = getCostTracker();
 
     return NextResponse.json({
       providers: providers.map((p) => ({
@@ -84,6 +86,13 @@ export async function GET() {
         jitter_ms: recovery.jitterMs,
       },
       request_queue: getQueueStats(),
+      cost_tracking: {
+        total_input_tokens: costs.totalInputTokens,
+        total_output_tokens: costs.totalOutputTokens,
+        total_cost: costs.totalCost,
+        by_model: costs.byModel,
+        by_provider: costs.byProvider,
+      },
       metrics: {
         total_requests: metrics.totalRequests,
         success_rate: metrics.successRate,

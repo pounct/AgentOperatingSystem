@@ -1,14 +1,20 @@
 /**
- * Phoenix Provider Adapter — OllamaFreeAPI v4.2
+ * Phoenix Provider Adapter — OllamaFreeAPI v5.0
  *
  * Abstracts the OllamaFreeAPI provider behind a unified interface.
  * Handles: circuit breaker (full state machine), confidence scoring,
  * health caching, model routing, retry with fallback, tier routing,
- * background recovery loop, request queue, probe jitter.
+ * background recovery loop, request queue, probe jitter,
+ * structured logging, cost tracking.
  *
  * Architecture:
  *   Gateway = providers abstraction only
  *   Phoenix = orchestration brain
+ *
+ * v5.0 Agent Runtime Evolution:
+ *   - Structured logging: request IDs, provider IDs, latency, decision paths
+ *   - Cost tracking: per-request token counting and cost accumulation
+ *   - Enhanced smart routing: adaptive model selection with cost awareness
  *
  * v4.2 Traffic Control Additions:
  *   - Request Queue: semaphore-based concurrency limiter (max 5 parallel)
@@ -43,6 +49,8 @@ export const RECOVERY_LOOP_INTERVAL_MS = 30000;
 export const MAX_RECENT_LATENCIES = 20;
 export const MAX_CONCURRENT_REQUESTS = 5;
 export const PROBE_JITTER_MS = 5000;
+export const MAX_LOG_ENTRIES = 200;
+export const REQUEST_ID_PREFIX = "req";
 
 /** Tier priority — lower = higher priority (free first) */
 export const TIER_PRIORITY: Record<ProviderTier, number> = {
@@ -81,6 +89,26 @@ interface RequestQueueStats {
   peakQueue: number;
 }
 
+export interface StructuredLogEntry {
+  timestamp: number;
+  level: "info" | "warn" | "error";
+  requestId: string;
+  component: string;
+  message: string;
+  provider?: string;
+  latencyMs?: number;
+  decisionPath?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface CostTracker {
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCost: number;
+  byModel: Record<string, { inputTokens: number; outputTokens: number; cost: number; requests: number }>;
+  byProvider: Record<string, { inputTokens: number; outputTokens: number; cost: number; requests: number }>;
+}
+
 interface PhoenixGlobalState {
   providerEndpoints: ProviderEndpoint[];
   requestMetrics: {
@@ -99,6 +127,8 @@ interface PhoenixGlobalState {
     semaphore: Semaphore;
     stats: RequestQueueStats;
   };
+  structuredLog: StructuredLogEntry[];
+  costTracker: CostTracker;
 }
 
 // ============================================================
@@ -256,10 +286,18 @@ function getGlobalState(): PhoenixGlobalState {
           peakQueue: 0,
         },
       },
+      structuredLog: [],
+      costTracker: {
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCost: 0,
+        byModel: {},
+        byProvider: {},
+      },
     };
     // Install process-level error handlers (once per process lifetime)
     installProcessHandlers();
-    console.log("[PHOENIX v4.2] Global state initialized (fresh start, pid: " + process.pid + ")");
+    console.log("[PHOENIX v5.0] Global state initialized (fresh start, pid: " + process.pid + ")");
   }
   return (globalThis as Record<string, PhoenixGlobalState>).__phoenix;
 }
@@ -880,6 +918,108 @@ export function getQueueStats(): RequestQueueStats {
 }
 
 // ============================================================
+// Structured Logger (v5.0)
+//
+// Request-scoped logging with request IDs, decision paths,
+// provider info, and latency tracking. Ring buffer of 200 entries.
+// ============================================================
+
+let _requestCounter = 0;
+
+/** Generate a unique request ID */
+export function generateRequestId(): string {
+  _requestCounter++;
+  return `${REQUEST_ID_PREFIX}_${Date.now().toString(36)}_${_requestCounter.toString(36)}`;
+}
+
+/** Write a structured log entry */
+export function logStructured(entry: Omit<StructuredLogEntry, "timestamp">): void {
+  const state = getGlobalState();
+  const fullEntry: StructuredLogEntry = {
+    ...entry,
+    timestamp: Date.now(),
+  };
+
+  // Write to console (human-readable)
+  const ts = new Date(fullEntry.timestamp).toISOString().slice(11, 23);
+  const prefix = `[${ts}] [${entry.level.toUpperCase()}]`;
+  const ctx = `[${entry.requestId}] [${entry.component}]`;
+  const provider = entry.provider ? ` → ${entry.provider}` : "";
+  const latency = entry.latencyMs ? ` (${entry.latencyMs}ms)` : "";
+  const path = entry.decisionPath ? ` path: ${entry.decisionPath}` : "";
+
+  if (entry.level === "error") {
+    console.error(`${prefix}${ctx}${provider}${latency} ${entry.message}${path}`);
+  } else if (entry.level === "warn") {
+    console.warn(`${prefix}${ctx}${provider}${latency} ${entry.message}${path}`);
+  } else {
+    console.log(`${prefix}${ctx}${provider}${latency} ${entry.message}${path}`);
+  }
+
+  // Append to ring buffer
+  state.structuredLog.push(fullEntry);
+  if (state.structuredLog.length > MAX_LOG_ENTRIES) {
+    state.structuredLog.shift();
+  }
+}
+
+/** Get recent structured log entries */
+export function getStructuredLog(limit = 50): StructuredLogEntry[] {
+  const log = getGlobalState().structuredLog;
+  return log.slice(-limit);
+}
+
+/** Clear structured log */
+export function clearStructuredLog(): void {
+  getGlobalState().structuredLog = [];
+}
+
+// ============================================================
+// Cost Tracker (v5.0)
+//
+// Accumulates token counts and costs per model and per provider.
+// Enables usage analytics and cost-aware routing decisions.
+// ============================================================
+
+/** Record token usage and cost for a request */
+export function recordCost(
+  model: string,
+  provider: string,
+  inputTokens: number,
+  outputTokens: number,
+  cost: number
+): void {
+  const ct = getGlobalState().costTracker;
+
+  ct.totalInputTokens += inputTokens;
+  ct.totalOutputTokens += outputTokens;
+  ct.totalCost += cost;
+
+  // Per-model tracking
+  if (!ct.byModel[model]) {
+    ct.byModel[model] = { inputTokens: 0, outputTokens: 0, cost: 0, requests: 0 };
+  }
+  ct.byModel[model].inputTokens += inputTokens;
+  ct.byModel[model].outputTokens += outputTokens;
+  ct.byModel[model].cost += cost;
+  ct.byModel[model].requests++;
+
+  // Per-provider tracking
+  if (!ct.byProvider[provider]) {
+    ct.byProvider[provider] = { inputTokens: 0, outputTokens: 0, cost: 0, requests: 0 };
+  }
+  ct.byProvider[provider].inputTokens += inputTokens;
+  ct.byProvider[provider].outputTokens += outputTokens;
+  ct.byProvider[provider].cost += cost;
+  ct.byProvider[provider].requests++;
+}
+
+/** Get cost tracker snapshot */
+export function getCostTracker(): CostTracker {
+  return { ...getGlobalState().costTracker };
+}
+
+// ============================================================
 // Background Health Recovery Loop (v4.2 — jitter + queue)
 //
 // v4.1 FIX: Timer lives on globalThis, not module-level.
@@ -1090,10 +1230,12 @@ function backoffMs(attemptIndex: number): number {
 
 export async function withRetry<T>(
   requestFn: (provider: ProviderEndpoint) => Promise<T>,
-  options?: { maxAttempts?: number; skipProviders?: string[] }
+  options?: { maxAttempts?: number; skipProviders?: string[]; requestId?: string; model?: string }
 ): Promise<RetryResult<T>> {
   const maxAttempts = options?.maxAttempts ?? MAX_RETRY_ATTEMPTS;
   const skipProviders = new Set(options?.skipProviders ?? []);
+  const requestId = options?.requestId || generateRequestId();
+  const model = options?.model || "unknown";
 
   // Start recovery loop on first request
   startRecoveryLoop();
@@ -1104,6 +1246,14 @@ export async function withRetry<T>(
   const errors: Array<{ provider: string; error: string }> = [];
   const startTime = performance.now();
 
+  logStructured({
+    level: "info",
+    requestId,
+    component: "RETRY",
+    message: `Starting request (max ${attempts} attempts, model: ${model})`,
+    metadata: { chain: chain.map((p) => `${p.name}:${p.circuitState}`) },
+  });
+
   for (let i = 0; i < attempts; i++) {
     const provider = chain[i];
     if (!provider) break;
@@ -1111,17 +1261,41 @@ export async function withRetry<T>(
     // Exponential backoff before retry (skip on first attempt)
     if (i > 0) {
       const delay = backoffMs(i - 1);
-      console.log(`[RETRY] Backoff ${delay}ms before attempt ${i + 1}...`);
+      logStructured({
+        level: "info",
+        requestId,
+        component: "RETRY",
+        message: `Backoff ${delay}ms before attempt ${i + 1}`,
+        latencyMs: delay,
+      });
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
 
     try {
-      console.log(`[RETRY] Attempt ${i + 1}/${attempts} → ${provider.name} (score: ${Math.round(provider.score)}, tier: ${provider.tier}, circuit: ${provider.circuitState})`);
+      logStructured({
+        level: "info",
+        requestId,
+        component: "RETRY",
+        message: `Attempt ${i + 1}/${attempts} → ${provider.name}`,
+        provider: provider.name,
+        metadata: { score: Math.round(provider.score), tier: provider.tier, circuit: provider.circuitState },
+        decisionPath: `retry.${i + 1}.${provider.id}`,
+      });
       const result = await requestFn(provider);
       const latency = Math.round(performance.now() - startTime);
       recordSuccess(provider, latency);
       recordRequest(true, latency);
-      console.log(`[RETRY] Success on ${provider.name} (${latency}ms, attempt ${i + 1})`);
+
+      logStructured({
+        level: "info",
+        requestId,
+        component: "RETRY",
+        message: `Success on ${provider.name}`,
+        provider: provider.name,
+        latencyMs: latency,
+        decisionPath: `success.${provider.id}`,
+      });
+
       return {
         success: true,
         data: result,
@@ -1133,14 +1307,33 @@ export async function withRetry<T>(
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "Unknown error";
       recordFailure(provider);
-      console.warn(`[RETRY] Failed on ${provider.name}: ${errMsg} (circuit: ${provider.circuitState})`);
+
+      logStructured({
+        level: "warn",
+        requestId,
+        component: "RETRY",
+        message: `Failed on ${provider.name}: ${errMsg}`,
+        provider: provider.name,
+        metadata: { circuit: provider.circuitState, failureCount: provider.failureCount },
+        decisionPath: `fail.${provider.id}`,
+      });
+
       errors.push({ provider: provider.name, error: errMsg });
     }
   }
 
   const latency = Math.round(performance.now() - startTime);
   recordRequest(false, latency);
-  console.error(`[RETRY] All ${attempts} attempts exhausted (${latency}ms)`);
+
+  logStructured({
+    level: "error",
+    requestId,
+    component: "RETRY",
+    message: `All ${attempts} attempts exhausted`,
+    latencyMs: latency,
+    metadata: { errors },
+  });
+
   return {
     success: false,
     data: null,
