@@ -5,6 +5,7 @@
  * recovery loop status, confidence scores, traffic control, and cost tracking.
  * v7: Agent OS status, DAG stats, scheduler info, state machine overview.
  * v8: Platform kernel, execution engine, telemetry integration.
+ * v8.5: Runtime Safety Layer (budget, admission, monitor, watchdog, pressure, journal).
  */
 
 import { NextResponse } from "next/server";
@@ -28,7 +29,11 @@ import { getScheduler } from "@/lib/agent";
 import { getSupervisorStatus } from "@/lib/runtime-supervisor";
 import { getKernel } from "@/lib/kernel";
 import { getTelemetryStatus } from "@/lib/telemetry";
-import { getExecutionEngine, getExecutionGC, DEFAULT_EXECUTION_POLICY } from "@/lib/execution";
+import {
+  getExecutionEngine, getExecutionGC, DEFAULT_EXECUTION_POLICY,
+  getExecutionBudget, getAdmissionGate, getExecutionMonitor,
+  getRuntimeWatchdog, getSchedulerPressure, getExecutionJournal,
+} from "@/lib/execution";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +42,7 @@ export async function GET() {
   ensureProvidersProbed();
   startRecoveryLoop();
 
-  // Initialize v8 platform (idempotent)
+  // Initialize v8.5 platform (idempotent)
   const { ensurePlatformInitialized } = await import("@/lib/platform");
   await ensurePlatformInitialized();
 
@@ -60,7 +65,7 @@ export async function GET() {
     return NextResponse.json({
       status: "healthy",
       provider: "phoenix-agent-platform",
-      version: "8.0.0",
+      version: "8.5.0",
       architecture: "Agent Execution Platform",
       uptime_seconds: Math.floor((Date.now() - getGatewayStartTime()) / 1000),
       providers: providers.map((p) => ({
@@ -158,6 +163,9 @@ export async function GET() {
           const engineStatus = getExecutionEngine().getStatus();
           const stats = engineStatus.stats;
           const gc = getExecutionGC()?.getStats();
+          const monitor = getExecutionMonitor()?.getStats();
+          const budget = getExecutionBudget();
+          const journal = getExecutionJournal()?.getStats();
           return {
             total_executions: stats.totalExecutions,
             running_executions: stats.runningExecutions,
@@ -173,6 +181,53 @@ export async function GET() {
               emergency_threshold: gc.policy.emergencyThreshold,
               full_retention_ms: gc.policy.fullRetentionMs,
               summary_retention_ms: gc.policy.summaryRetentionMs,
+            } : null,
+            monitor: monitor ? {
+              active: true,
+              total_checks: monitor.totalChecks,
+              total_stuck: monitor.totalStuck,
+              total_cancelled: monitor.totalCancelled,
+              monitored_count: monitor.monitoredCount,
+              stuck_count: monitor.stuckCount,
+              heartbeat_timeout_ms: monitor.config.heartbeatTimeoutMs,
+            } : null,
+            budget: budget ? {
+              active: true,
+              active_budgets: budget.getActiveBudgets().length,
+            } : null,
+            journal: journal ? {
+              active: true,
+              total_entries: journal.totalEntries,
+              execution_count: journal.executionCount,
+              total_evicted: journal.totalEvicted,
+            } : null,
+          };
+        })(),
+        safety_layer: (() => {
+          const watchdog = getRuntimeWatchdog()?.getStats();
+          const admission = getAdmissionGate()?.getStats();
+          const pressure = getSchedulerPressure()?.getStats();
+          return {
+            watchdog: watchdog ? {
+              active: watchdog.selfRunning,
+              total_checks: watchdog.totalChecks,
+              total_stale_detected: watchdog.totalStaleDetected,
+              total_restarts: watchdog.totalRestarts,
+              monitored_count: watchdog.monitoredCount,
+              stale_count: watchdog.staleCount,
+            } : null,
+            admission: admission ? {
+              active: true,
+              total_checks: admission.totalChecks,
+              decisions: admission.decisions,
+              current_pressure: admission.pressureLevel,
+              watermarks: admission.watermarks,
+            } : null,
+            pressure: pressure ? {
+              active: true,
+              current_level: pressure.currentLevel,
+              total_assessments: pressure.totalAssessments,
+              level_counts: pressure.levelCounts,
             } : null,
           };
         })(),

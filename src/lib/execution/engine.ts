@@ -1,5 +1,5 @@
 // ============================================================
-// Phoenix v8 Execution Engine — Execution Engine
+// Phoenix v8.5 Execution Engine — Execution Engine
 //
 // Orchestrates execution lifecycle with state transitions,
 // step management, and telemetry integration. The engine is
@@ -10,6 +10,11 @@
 //  - Step management with status tracking, timing, and tokens
 //  - Structured logging via runtimeLog
 //  - Singleton via globalThis for application-wide access
+//
+// v8.5 Safety Layer integration:
+//  - ExecutionBudget: consume() on every step/token operation
+//  - ExecutionMonitor: heartbeat update on every transition
+//  - ExecutionJournal: append() on every state change
 //
 // Telemetry integration is graceful: if the telemetry module
 // is not yet initialized, events are silently skipped.
@@ -30,6 +35,7 @@ import { ExecutionPolicyEnforcer } from "./policies";
 import type { PolicyViolation } from "./policies";
 import { createExecutionContext } from "./context";
 import { runtimeLog } from "@/lib/runtime-supervisor";
+import type { JournalEntryType } from "./executionJournal";
 
 // ── Telemetry Bridge ────────────────────────────────────────
 // Lazy-loaded, cached reference to the telemetry event bus.
@@ -90,6 +96,80 @@ async function emitEvent(
   } catch {
     // Ignore emission errors — telemetry is best-effort
   }
+}
+
+// ── v8.5 Safety Layer Bridge ─────────────────────────────────
+// Lazy-loaded references to v8.5 modules.
+// All calls are fire-and-forget — failures never disrupt execution.
+
+let _budgetModule: typeof import("./executionBudget") | null = null;
+let _monitorModule: typeof import("./executionMonitor") | null = null;
+let _journalModule: typeof import("./executionJournal") | null = null;
+let _safetyAttempted = false;
+
+async function loadSafetyLayer(): Promise<void> {
+  if (_safetyAttempted) return;
+  _safetyAttempted = true;
+  try {
+    const [budget, monitor, journal] = await Promise.all([
+      import("./executionBudget"),
+      import("./executionMonitor"),
+      import("./executionJournal"),
+    ]);
+    _budgetModule = budget;
+    _monitorModule = monitor;
+    _journalModule = journal;
+  } catch {
+    // Safety layer not yet available — that's OK
+    runtimeLog("debug", "Safety layer not available — budget/monitor/journal disabled", {
+      component: "ExecutionEngine",
+    });
+  }
+}
+
+/** Fire-and-forget: update heartbeat for an execution */
+function beat(executionId: string): void {
+  void loadSafetyLayer().then(() => {
+    _monitorModule?.getExecutionMonitor()?.updateHeartbeat(executionId);
+  });
+}
+
+/** Fire-and-forget: remove heartbeat for a terminal execution */
+function stopBeat(executionId: string): void {
+  void loadSafetyLayer().then(() => {
+    _monitorModule?.getExecutionMonitor()?.removeHeartbeat(executionId);
+  });
+}
+
+/** Fire-and-forget: append a journal entry */
+function journal(executionId: string, type: JournalEntryType, data?: Record<string, unknown>, stepId?: string): void {
+  void loadSafetyLayer().then(() => {
+    _journalModule?.getExecutionJournal()?.append(executionId, type, data, stepId);
+  });
+}
+
+/** Fire-and-forget: consume tokens from budget, returns false if exhausted */
+async function consumeBudgetTokens(executionId: string, input: number, output: number): Promise<boolean> {
+  await loadSafetyLayer();
+  const budget = _budgetModule?.getExecutionBudget();
+  if (!budget) return true;
+  const result = budget.consumeTokens(executionId, input, output);
+  if (!result.success) {
+    runtimeLog("error", `Budget exhausted: ${result.exhaustedBy} (execution: ${executionId.slice(0, 8)})`, {
+      component: "ExecutionEngine",
+    });
+    journal(executionId, "budget.exhausted", { exhaustedBy: result.exhaustedBy, budget: result.budget });
+  }
+  return result.success;
+}
+
+/** Fire-and-forget: consume steps from budget */
+async function consumeBudgetSteps(executionId: string, count: number = 1): Promise<boolean> {
+  await loadSafetyLayer();
+  const budget = _budgetModule?.getExecutionBudget();
+  if (!budget) return true;
+  const result = budget.consumeSteps(executionId, count);
+  return result.success;
 }
 
 // ── Execution Engine ────────────────────────────────────────
@@ -181,6 +261,7 @@ export class ExecutionEngine {
       strategy: record.strategy,
       totalSteps: record.totalSteps,
     });
+    journal(record.id, "execution.created", { strategy: record.strategy, totalSteps: record.totalSteps });
 
     return record;
   }
@@ -226,6 +307,8 @@ export class ExecutionEngine {
         ctx,
         { goal: updated.goal }
       );
+      beat(executionId);
+      journal(executionId, isResuming ? "execution.resumed" : "execution.started", { goal: updated.goal });
     }
 
     return updated;
@@ -269,6 +352,8 @@ export class ExecutionEngine {
         component: "ExecutionEngine",
         sessionId: updated.sessionId,
       });
+      stopBeat(executionId);
+      journal(executionId, "execution.completed", { result: result ?? "", durationMs, completedSteps: updated.completedSteps });
       await emitEvent("execution.completed", ctx, {
         result: result ?? "",
         durationMs,
@@ -315,6 +400,8 @@ export class ExecutionEngine {
         component: "ExecutionEngine",
         sessionId: updated.sessionId,
       });
+      stopBeat(executionId);
+      journal(executionId, "execution.failed", { error, durationMs });
       await emitEvent("execution.failed", ctx, {
         error,
         durationMs,
@@ -354,6 +441,8 @@ export class ExecutionEngine {
         component: "ExecutionEngine",
         sessionId: updated.sessionId,
       });
+      stopBeat(executionId);
+      journal(executionId, "execution.cancelled", { durationMs });
       await emitEvent("execution.cancelled", ctx, { durationMs }, durationMs);
     }
 
@@ -386,6 +475,8 @@ export class ExecutionEngine {
         component: "ExecutionEngine",
         sessionId: updated.sessionId,
       });
+      stopBeat(executionId);
+      journal(executionId, "execution.paused", { completedSteps: updated.completedSteps });
       await emitEvent("execution.paused", ctx, {
         completedSteps: updated.completedSteps,
         totalSteps: updated.totalSteps,
@@ -439,6 +530,7 @@ export class ExecutionEngine {
       sessionId: record.sessionId,
       stepId: stepRecord.id,
     });
+    journal(executionId, "step.added", { stepIndex: stepRecord.index, description: stepRecord.description }, stepRecord.id);
     await emitEvent("state.changed", ctx, {
       action: "step_added",
       stepIndex: stepRecord.index,
@@ -527,6 +619,8 @@ export class ExecutionEngine {
         sessionId: updated.sessionId,
         stepId,
       });
+      beat(executionId);
+      journal(executionId, "step.started", { stepIndex, description: updatedStep.description }, stepId);
       await emitEvent("step.started", ctx, {
         stepIndex,
         stepDescription: updatedStep.description,
@@ -592,6 +686,13 @@ export class ExecutionEngine {
         sessionId: updated.sessionId,
         stepId,
       });
+      beat(executionId);
+      journal(executionId, "step.completed", { stepIndex, stepDuration, outputLength: output.length }, stepId);
+      // v8.5: Consume from budget
+      if (tokensUsed) {
+        await consumeBudgetTokens(executionId, tokensUsed.input, tokensUsed.output);
+      }
+      await consumeBudgetSteps(executionId);
       await emitEvent("step.completed", ctx, {
         stepIndex,
         stepDuration,
@@ -656,6 +757,8 @@ export class ExecutionEngine {
         sessionId: updated.sessionId,
         stepId,
       });
+      beat(executionId);
+      journal(executionId, "step.failed", { stepIndex, stepDuration, error }, stepId);
       await emitEvent("step.failed", ctx, {
         stepIndex,
         stepDuration,
@@ -796,6 +899,14 @@ export class ExecutionEngine {
         actual: violation.actual,
         timestamp: violation.timestamp,
       },
+    });
+
+    // v8.5: Journal and heartbeat for policy violation
+    stopBeat(executionId);
+    journal(executionId, "policy.violation", {
+      policy: violation.policy,
+      limit: violation.limit,
+      actual: violation.actual,
     });
 
     // Emit telemetry event for the policy violation

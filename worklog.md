@@ -707,3 +707,131 @@ Stage Summary:
 - Telemetry: non-blocking dispatch via queueMicrotask() — execution engine never waits for event handlers
 - All 3 architecture review risks addressed: God Object (safe), Store Growth (GC loop), Telemetry Bottleneck (async dispatch)
 - All 4 immediate checks resolved: Execution Isolation (policies), Cancellation (existed), Scheduler Integration (via GC), Correlation IDs (existed)
+
+---
+Task ID: 8
+Agent: Main Orchestrator
+Task: Phoenix v8.5 — Runtime Safety Layer (6 resilience mechanisms)
+
+Work Log:
+- Created src/lib/execution/executionBudget.ts (~280 lines)
+  - ExecutionBudget class with per-execution live consumption tracking
+  - consumeTokens(input, output) deducts from budget, returns ConsumeResult with success flag
+  - consumeSteps(count) deducts step budget
+  - consumeToolCalls(count) deducts tool call budget
+  - getBudgetState(executionId) returns full BudgetState with remaining/total/consumed values
+  - isExhausted(executionId) quick check for budget exhaustion
+  - getActiveBudgets() returns budget states for all non-terminal executions
+  - Cost estimation: $0.003/1K input, $0.015/1K output tokens
+
+- Created src/lib/execution/executionAdmission.ts (~260 lines)
+  - ExecutionAdmissionGate class with admission control BEFORE execution starts
+  - Watermark thresholds: slow=500, reject=1000, emergency=2000, maxRunning=20, maxStore=5000
+  - check(context) returns AdmissionResult with decision (ALLOW/REJECT/DELAY/DEGRADE)
+  - Priority-ordered checks: emergency → reject → delay → degrade → allow
+  - getPressureLevel(queueSize) returns low/medium/high/critical/emergency
+  - shouldAdmit(queueSize, runningExecutions) quick boolean check
+  - getStats() cumulative decision counts and watermarks
+
+- Created src/lib/execution/executionMonitor.ts (~310 lines)
+  - ExecutionMonitor class with supervisor-registered heartbeat loop
+  - updateHeartbeat(executionId) — called by engine on every step transition
+  - removeHeartbeat(executionId) — called on terminal states
+  - checkStuckExecutions() — loop tick, detects stale heartbeats beyond timeout
+  - onCancel callback — auto-cancels stuck executions
+  - getMonitoredExecutions() — returns stale status for all active executions
+  - Config: heartbeatTimeoutMs=120s, checkIntervalMs=30s, autoCancel=true
+  - Registered as "execution-monitor" loop (normal priority)
+
+- Created src/lib/execution/runtimeWatchdog.ts (~280 lines)
+  - RuntimeWatchdog class — meta-supervision of ALL supervisor loops (K8s controller pattern)
+  - checkAllLoops() — checks every registered loop lastRunAt timestamp
+  - Stale detection: lastRunAt > staleMultiplier × baseIntervalMs
+  - Auto-restart: stops and re-registers stale loops
+  - Custom per-loop timeouts: execution-gc=600s, recovery=120s
+  - Registered as "runtime-watchdog" loop (critical priority)
+  - getLoopStatuses() — detailed per-loop stale analysis
+  - getStats() — cumulative checks/stale/restarts/failures
+
+- Created src/lib/execution/schedulerPressure.ts (~270 lines)
+  - SchedulerPressureController class with high-watermark backpressure signals
+  - assess(signals) returns PressureAssessment with level and recommendations
+  - Pressure levels: low → medium → high → critical → emergency
+  - shouldAdmit(queueSize, runningTasks) quick boolean check
+  - Signals: queueSize, runningTasks, storeSize, memoryPressure, engineHasCapacity
+  - Processing delay multiplier: 1.0 (normal) → 5.0 (emergency)
+  - getStats() cumulative level counts and assessment history
+
+- Created src/lib/execution/executionJournal.ts (~330 lines)
+  - ExecutionJournal class — append-only step log per execution
+  - 25 entry types covering full execution lifecycle
+  - append(executionId, type, data, stepId) — auto-generates ID and sequence
+  - Ring buffer eviction: 500 entries per execution, 50,000 total entries
+  - getEntries/getRecentEntries/getEntriesByType/getEntriesByTimeRange
+  - getEntriesForStep — filter journal by step ID
+  - getLastEntry — last operation before a failure (debug aid)
+  - clearExecution/clearAll — lifecycle management
+
+- Updated src/lib/execution/index.ts — Full re-exports for all 6 v8.5 modules
+  - 6 new class exports with singleton accessors
+  - 12 new type exports (BudgetState, ConsumeResult, AdmissionDecision, etc.)
+
+- Updated src/lib/execution/engine.ts — Integrated v8.5 safety layer into execution engine
+  - Added v8.5 Safety Layer Bridge: lazy-loaded budget/monitor/journal modules
+  - beat(executionId) — fire-and-forget heartbeat update on every transition
+  - stopBeat(executionId) — heartbeat removal on terminal states
+  - journal(executionId, type, data, stepId) — fire-and-forget journal append
+  - consumeBudgetTokens(executionId, input, output) — consume from live budget
+  - consumeBudgetSteps(executionId, count) — consume step budget
+  - All lifecycle methods now call beat/stopBeat/journal on transitions:
+    create → journal(execution.created)
+    start → beat + journal(execution.started)
+    complete → stopBeat + journal(execution.completed)
+    fail → stopBeat + journal(execution.failed)
+    cancel → stopBeat + journal(execution.cancelled)
+    pause → stopBeat + journal(execution.paused)
+    addStep → journal(step.added)
+    startStep → beat + journal(step.started)
+    completeStep → beat + journal(step.completed) + consumeBudgetTokens + consumeBudgetSteps
+    failStep → beat + journal(step.failed)
+    policyViolation → stopBeat + journal(policy.violation)
+
+- Updated src/lib/platform/services.ts — Wired all 6 v8.5 mechanisms into platform init
+  - execution-engine init(): initExecutionBudget, initAdmissionGate, initExecutionMonitor, initExecutionJournal, initSchedulerPressure, initRuntimeWatchdog
+  - execution-engine start(): gc.start(), monitor.start() (with onCancel wired to engine.failExecution), watchdog.start()
+  - Service versions bumped: execution-engine=8.5.0, scheduler=8.5.0
+  - Status exposes safetyLayer object with all 6 mechanisms active flags
+
+- Updated src/app/api/gateway/health/route.ts — Full v8.5 health exposure
+  - Version bumped to 8.5.0
+  - platform.execution section now includes: monitor, budget, journal stats
+  - New platform.safety_layer section: watchdog, admission, pressure stats
+
+- Updated src/components/dashboard/PlatformView/index.tsx — Runtime Safety Layer dashboard section
+  - New section "Runtime Safety Layer" with 6 responsive cards:
+    Budget (live consumption), Admission Gate (pre-execution), Execution Monitor (heartbeat),
+    Runtime Watchdog (meta-supervision), Scheduler Pressure (backpressure), Execution Journal (append-only log)
+  - Fetches safety data from /api/gateway/health endpoint
+  - Color-coded pressure level indicators (emerald/amber/rose)
+  - Architecture stack updated with Safety Layer at top
+  - Version badge updated to v8.5
+
+- Lint: clean (zero errors, zero warnings)
+- **10/10 HTTP 200 stability test passed** — 0 crashes, 0 failures
+- 5 supervisor loops + runtime-watchdog loop all active
+- All 6 safety mechanisms confirmed active in health response
+
+Stage Summary:
+- Phoenix v8.5.0 = Resilient Runtime (stable → resilient)
+- 6 safety mechanisms implemented in optimal order:
+  1. executionBudget — live consume() between policy checks
+  2. executionAdmission — pre-execution control with watermarks
+  3. executionMonitor — heartbeat-based stuck detection
+  4. runtimeWatchdog — K8s-style meta-supervision
+  5. schedulerPressure — adaptive backpressure controller
+  6. executionJournal — append-only step log
+- Engine integration: beat/stopBeat/journal on every lifecycle transition
+- Health endpoint: full safety_layer exposure (watchdog, admission, pressure)
+- Platform dashboard: 6-card safety layer section with live status
+- Architecture: Runtime Safety Layer sits on top of Core Runtime
+

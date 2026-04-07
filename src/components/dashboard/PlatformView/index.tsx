@@ -36,6 +36,8 @@ import {
   Timer,
   Database,
   Eye,
+  Shield,
+  ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { motion } from "framer-motion";
@@ -148,6 +150,41 @@ interface ExecutionsResponse {
   };
 }
 
+interface HealthSafetyLayer {
+  watchdog: {
+    active: boolean;
+    total_checks: number;
+    total_stale_detected: number;
+    total_restarts: number;
+    monitored_count: number;
+    stale_count: number;
+  } | null;
+  admission: {
+    active: boolean;
+    total_checks: number;
+    decisions: { ALLOW: number; REJECT: number; DELAY: number; DEGRADE: number };
+    current_pressure: string;
+    watermarks: {
+      slowThreshold: number;
+      rejectThreshold: number;
+      emergencyThreshold: number;
+      maxRunningExecutions: number;
+    };
+  } | null;
+  pressure: {
+    active: boolean;
+    current_level: string;
+    total_assessments: number;
+    level_counts: { low: number; medium: number; high: number; critical: number; emergency: number };
+  } | null;
+}
+
+interface ExecutionSafety {
+  monitor: { active: boolean; total_checks: number; total_stuck: number; total_cancelled: number; monitored_count: number; stuck_count: number; heartbeat_timeout_ms: number } | null;
+  budget: { active: boolean; active_budgets: number } | null;
+  journal: { active: boolean; total_entries: number; execution_count: number; total_evicted: number } | null;
+}
+
 // ============================================================
 // Animation
 // ============================================================
@@ -233,11 +270,21 @@ function truncate(str: string, max: number): string {
   return str.slice(0, max) + "...";
 }
 
+function getPressureLevelColor(level: string): { badge: string; text: string } {
+  switch (level) {
+    case "low": return { badge: "bg-emerald-500/10 text-emerald-700 border-emerald-500/30", text: "text-emerald-600" };
+    case "medium": return { badge: "bg-amber-500/10 text-amber-700 border-amber-500/30", text: "text-amber-600" };
+    case "high": case "critical": case "emergency": return { badge: "bg-rose-500/10 text-rose-700 border-rose-500/30", text: "text-rose-600" };
+    default: return { badge: "bg-neutral-100 text-neutral-600 border-neutral-300", text: "text-neutral-500" };
+  }
+}
+
 // ============================================================
 // Architecture Stack
 // ============================================================
 
 const architectureLayers = [
+  { label: "Safety Layer", category: "safety" },
   { label: "Control Plane", category: "control" },
   { label: "Telemetry", category: "telemetry" },
   { label: "Orchestration", category: "orchestration" },
@@ -254,7 +301,7 @@ const architectureLayers = [
 
 const runningServices = [
   "supervisor", "scheduler", "gateway", "telemetry",
-  "execution-engine", "kernel",
+  "execution-engine", "kernel", "safety",
 ];
 
 function isServiceRunning(category: string): boolean {
@@ -265,6 +312,7 @@ function isServiceRunning(category: string): boolean {
     telemetry: "telemetry",
     execution: "execution-engine",
     kernel: "kernel",
+    safety: "safety",
   };
   const mapped = mapping[category];
   return mapped ? runningServices.includes(mapped) : false;
@@ -346,15 +394,18 @@ export function PlatformView() {
   const [status, setStatus] = useState<PlatformStatus | null>(null);
   const [executions, setExecutions] = useState<ExecutionRecord[]>([]);
   const [totalExecutions, setTotalExecutions] = useState(0);
+  const [safetyLayer, setSafetyLayer] = useState<HealthSafetyLayer | null>(null);
+  const [executionSafety, setExecutionSafety] = useState<ExecutionSafety | null>(null);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const fetchAll = useCallback(async () => {
     try {
-      const [statusRes, execRes] = await Promise.all([
+      const [statusRes, execRes, healthRes] = await Promise.all([
         fetch("/api/platform/status"),
         fetch("/api/platform/executions?limit=10"),
+        fetch("/api/gateway/health"),
       ]);
 
       if (!statusRes.ok || !execRes.ok) {
@@ -368,6 +419,13 @@ export function PlatformView() {
       setStatus(statusData);
       setExecutions(execData.executions);
       setTotalExecutions(execData.pagination.total);
+
+      if (healthRes.ok) {
+        const healthData = await healthRes.json();
+        setSafetyLayer(healthData.safety_layer ?? null);
+        setExecutionSafety(healthData.execution_safety ?? null);
+      }
+
       setError(null);
     } catch (err) {
       console.error("[PlatformView] fetchAll error:", err);
@@ -425,14 +483,14 @@ export function PlatformView() {
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-xl font-bold tracking-tight">Phoenix Platform</h2>
-                  <Badge variant="outline" className="text-[10px]">v8.0</Badge>
+                  <Badge variant="outline" className="text-[10px]">v8.5</Badge>
                   <div className={cn(
                     "w-2 h-2 rounded-full",
                     kernel.state === "running" ? "bg-emerald-500 animate-pulse" : "bg-rose-500"
                   )} />
                 </div>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Agent Execution Platform -- kernel, services, execution engine, telemetry, supervisor
+                  Agent Execution Platform -- resilient runtime with safety layer
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -736,6 +794,206 @@ export function PlatformView() {
         </Card>
       </motion.div>
 
+      {/* Section 3.5: Runtime Safety Layer */}
+      <motion.div variants={item}>
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Shield className="h-4 w-4 text-primary" />
+              Runtime Safety Layer
+            </CardTitle>
+            <CardDescription>
+              v8.5 — Budget, admission, monitor, watchdog, pressure, journal
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {/* Card 1: Budget */}
+              <Card className="bg-card/50 hover:shadow-md hover:border-primary/20 transition-all duration-200">
+                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                  <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                    Budget
+                  </CardTitle>
+                  <div className="h-7 w-7 rounded-md bg-emerald-500/10 flex items-center justify-center">
+                    <Zap className="h-3.5 w-3.5 text-emerald-600" />
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex items-center gap-2 mb-1">
+                    <Badge
+                      variant="outline"
+                      className={executionSafety?.budget?.active
+                        ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/30 text-[10px]"
+                        : "bg-neutral-100 text-neutral-500 border-neutral-300 text-[10px]"
+                      }
+                    >
+                      {executionSafety?.budget?.active ? "active" : "inactive"}
+                    </Badge>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground block">Live Consumption Model</span>
+                  <span className="text-[11px] text-muted-foreground block mt-0.5">
+                    {executionSafety?.budget?.active_budgets ?? 0} active budgets
+                  </span>
+                </CardContent>
+              </Card>
+
+              {/* Card 2: Admission Gate */}
+              <Card className="bg-card/50 hover:shadow-md hover:border-primary/20 transition-all duration-200">
+                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                  <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                    Admission Gate
+                  </CardTitle>
+                  <div className="h-7 w-7 rounded-md bg-emerald-500/10 flex items-center justify-center">
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex items-center gap-2 mb-1">
+                    <Badge
+                      variant="outline"
+                      className={safetyLayer?.admission?.active
+                        ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/30 text-[10px]"
+                        : "bg-neutral-100 text-neutral-500 border-neutral-300 text-[10px]"
+                      }
+                    >
+                      {safetyLayer?.admission?.active ? "active" : "inactive"}
+                    </Badge>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground block">Pre-Execution Control</span>
+                  <span className="text-[11px] text-muted-foreground block mt-0.5">
+                    {safetyLayer?.admission?.decisions.ALLOW ?? 0}/{safetyLayer?.admission?.decisions.REJECT ?? 0}/{safetyLayer?.admission?.decisions.DELAY ?? 0}/{safetyLayer?.admission?.decisions.DEGRADE ?? 0} decisions
+                  </span>
+                  {safetyLayer?.admission?.watermarks && (
+                    <span className="text-[10px] text-muted-foreground/70 block mt-0.5">
+                      slow={safetyLayer.admission.watermarks.slowThreshold} reject={safetyLayer.admission.watermarks.rejectThreshold} emergency={safetyLayer.admission.watermarks.emergencyThreshold}
+                    </span>
+                  )}
+                </CardContent>
+              </Card>
+
+              {/* Card 3: Execution Monitor */}
+              <Card className="bg-card/50 hover:shadow-md hover:border-primary/20 transition-all duration-200">
+                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                  <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                    Execution Monitor
+                  </CardTitle>
+                  <div className="h-7 w-7 rounded-md bg-amber-500/10 flex items-center justify-center">
+                    <Eye className="h-3.5 w-3.5 text-amber-600" />
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex items-center gap-2 mb-1">
+                    {executionSafety?.monitor?.active ? (
+                      <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 border-emerald-500/30 text-[10px] gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                        active
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="bg-neutral-100 text-neutral-500 border-neutral-300 text-[10px]">
+                        inactive
+                      </Badge>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-muted-foreground block">Heartbeat Watchdog</span>
+                  <span className="text-[11px] text-muted-foreground block mt-0.5">
+                    timeout={executionSafety?.monitor?.heartbeat_timeout_ms ?? 0}ms, {executionSafety?.monitor?.monitored_count ?? 0} monitored, {executionSafety?.monitor?.stuck_count ?? 0} stuck
+                  </span>
+                </CardContent>
+              </Card>
+
+              {/* Card 4: Runtime Watchdog */}
+              <Card className="bg-card/50 hover:shadow-md hover:border-primary/20 transition-all duration-200">
+                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                  <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                    Runtime Watchdog
+                  </CardTitle>
+                  <div className="h-7 w-7 rounded-md bg-rose-500/10 flex items-center justify-center">
+                    <Activity className="h-3.5 w-3.5 text-rose-600" />
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex items-center gap-2 mb-1">
+                    {safetyLayer?.watchdog?.active ? (
+                      <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 border-emerald-500/30 text-[10px] gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                        active
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="bg-neutral-100 text-neutral-500 border-neutral-300 text-[10px]">
+                        inactive
+                      </Badge>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-muted-foreground block">Meta-Supervision</span>
+                  <span className="text-[11px] text-muted-foreground block mt-0.5">
+                    {safetyLayer?.watchdog?.total_checks ?? 0} checks, {safetyLayer?.watchdog?.total_stale_detected ?? 0} stale, {safetyLayer?.watchdog?.total_restarts ?? 0} restarts
+                  </span>
+                </CardContent>
+              </Card>
+
+              {/* Card 5: Scheduler Pressure */}
+              <Card className="bg-card/50 hover:shadow-md hover:border-primary/20 transition-all duration-200">
+                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                  <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                    Scheduler Pressure
+                  </CardTitle>
+                  <div className="h-7 w-7 rounded-md bg-amber-500/10 flex items-center justify-center">
+                    <BarChart3 className="h-3.5 w-3.5 text-amber-600" />
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex items-center gap-2 mb-1">
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "text-[10px]",
+                        getPressureLevelColor(safetyLayer?.pressure?.current_level ?? "low").badge
+                      )}
+                    >
+                      {safetyLayer?.pressure?.current_level ?? "unknown"}
+                    </Badge>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground block">Adaptive Backpressure</span>
+                  <span className="text-[11px] text-muted-foreground block mt-0.5">
+                    {safetyLayer?.pressure?.total_assessments ?? 0} assessments
+                  </span>
+                </CardContent>
+              </Card>
+
+              {/* Card 6: Execution Journal */}
+              <Card className="bg-card/50 hover:shadow-md hover:border-primary/20 transition-all duration-200">
+                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                  <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                    Execution Journal
+                  </CardTitle>
+                  <div className="h-7 w-7 rounded-md bg-emerald-500/10 flex items-center justify-center">
+                    <Database className="h-3.5 w-3.5 text-emerald-600" />
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex items-center gap-2 mb-1">
+                    {executionSafety?.journal?.active ? (
+                      <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 border-emerald-500/30 text-[10px] gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                        active
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="bg-neutral-100 text-neutral-500 border-neutral-300 text-[10px]">
+                        inactive
+                      </Badge>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-muted-foreground block">Append-Only Log</span>
+                  <span className="text-[11px] text-muted-foreground block mt-0.5">
+                    {executionSafety?.journal?.total_entries ?? 0} entries, {executionSafety?.journal?.execution_count ?? 0} executions, {executionSafety?.journal?.total_evicted ?? 0} evicted
+                  </span>
+                </CardContent>
+              </Card>
+            </div>
+          </CardContent>
+        </Card>
+      </motion.div>
+
       {/* Section 4: Recent Executions Table */}
       <motion.div variants={item}>
         <Card>
@@ -838,7 +1096,7 @@ export function PlatformView() {
               <Layers className="h-4 w-4 text-primary" />
               Architecture Stack
             </CardTitle>
-            <CardDescription>Phoenix v8 platform layers -- from control plane to storage</CardDescription>
+            <CardDescription>Phoenix v8.5 platform layers -- from safety layer to storage</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="flex flex-wrap gap-2 justify-center">

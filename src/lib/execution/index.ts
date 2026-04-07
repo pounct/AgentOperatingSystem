@@ -1,12 +1,13 @@
 // ============================================================
-// Phoenix v8 Execution Engine — Public API
+// Phoenix v8.5 Execution Engine — Public API
 //
 // Singleton initialization and re-exports for all execution
-// engine modules: store, context builder, engine, and policies.
+// engine modules: store, context, engine, policies, GC, and
+// v8.5 safety layer (budget, admission, monitor, watchdog,
+// scheduler pressure, journal).
 //
 // Usage:
-//   import { getExecutionEngine, ExecutionStore } from "@/lib/execution";
-//   const engine = getExecutionEngine();
+//   import { getExecutionEngine, getExecutionBudget, getExecutionMonitor } from "@/lib/execution";
 // ============================================================
 
 export { ExecutionStore } from "./store";
@@ -36,6 +37,82 @@ export type {
   GCStats,
   SweepResult,
 } from "./gc";
+
+// v8.5 — Runtime Safety Layer
+export {
+  ExecutionBudget,
+  initExecutionBudget,
+  getExecutionBudget,
+} from "./executionBudget";
+export type {
+  BudgetState,
+  ConsumeResult,
+} from "./executionBudget";
+
+export {
+  ExecutionAdmissionGate,
+  initAdmissionGate,
+  getAdmissionGate,
+  DEFAULT_ADMISSION_WATERMARKS,
+} from "./executionAdmission";
+export type {
+  AdmissionDecision,
+  AdmissionContext,
+  AdmissionResult,
+  AdmissionWatermarks,
+  AdmissionStats,
+} from "./executionAdmission";
+
+export {
+  ExecutionMonitor,
+  initExecutionMonitor,
+  getExecutionMonitor,
+  DEFAULT_MONITOR_CONFIG,
+} from "./executionMonitor";
+export type {
+  ExecutionMonitorConfig,
+  MonitoredExecution,
+  ExecutionMonitorStats,
+} from "./executionMonitor";
+
+export {
+  RuntimeWatchdog,
+  initRuntimeWatchdog,
+  getRuntimeWatchdog,
+  DEFAULT_WATCHDOG_CONFIG,
+} from "./runtimeWatchdog";
+export type {
+  WatchdogConfig,
+  WatchdogLoopStatus,
+  WatchdogStats,
+} from "./runtimeWatchdog";
+
+export {
+  SchedulerPressureController,
+  initSchedulerPressure,
+  getSchedulerPressure,
+  DEFAULT_PRESSURE_CONFIG,
+} from "./schedulerPressure";
+export type {
+  PressureLevel,
+  PressureSignals,
+  PressureAssessment,
+  SchedulerPressureConfig,
+  PressureStats,
+} from "./schedulerPressure";
+
+export {
+  ExecutionJournal,
+  initExecutionJournal,
+  getExecutionJournal,
+  DEFAULT_JOURNAL_CONFIG,
+} from "./executionJournal";
+export type {
+  JournalEntryType,
+  JournalEntry,
+  JournalConfig,
+  JournalStats,
+} from "./executionJournal";
 
 // Re-export platform types used by consumers
 export type {

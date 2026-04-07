@@ -1,11 +1,19 @@
 // ============================================================
-// Phoenix v8 Platform — Service Definitions
+// Phoenix v8.5 Platform — Service Definitions
 //
 // Defines all platform services as PlatformService instances
 // that can be registered with the kernel.
 //
 // Service dependency order:
-//   supervisor → telemetry → execution → agent-runtime → scheduler
+//   supervisor → telemetry → execution-engine → agent-runtime → scheduler
+//
+// v8.5: Added safety layer initialization:
+//   - ExecutionBudget (live consumption)
+//   - ExecutionAdmissionGate (pre-execution control)
+//   - ExecutionMonitor (heartbeat stuck detection)
+//   - RuntimeWatchdog (meta-supervision)
+//   - SchedulerPressureController (adaptive scheduling)
+//   - ExecutionJournal (append-only step log)
 // ============================================================
 
 import type {
@@ -15,7 +23,16 @@ import type {
 import { runtimeLog } from "@/lib/runtime-supervisor";
 import { initSupervisor } from "@/lib/runtime-supervisor";
 import { initTelemetry, getTelemetryStatus } from "@/lib/telemetry";
-import { initExecutionEngine, getExecutionEngine, initExecutionGC, getExecutionGC } from "@/lib/execution";
+import {
+  initExecutionEngine, getExecutionEngine,
+  initExecutionGC, getExecutionGC,
+  initExecutionBudget, getExecutionBudget,
+  initAdmissionGate, getAdmissionGate,
+  initExecutionMonitor, getExecutionMonitor,
+  initRuntimeWatchdog, getRuntimeWatchdog,
+  initSchedulerPressure, getSchedulerPressure,
+  initExecutionJournal, getExecutionJournal,
+} from "@/lib/execution";
 import { getAgentStats, getRuntimeStatus, getMemoryStats } from "@/lib/agent";
 import { initScheduler, getScheduler } from "@/lib/agent";
 
@@ -57,7 +74,7 @@ const telemetryService: PlatformService = {
   getStatus(): ServiceHealth {
     const status = getTelemetryStatus();
     return {
-      status: status.totalEvents === 0 ? "healthy" : "healthy",
+      status: "healthy",
       message: `${status.totalEvents} events, ${status.activeSpans} active spans, ${status.completedTraces} traces`,
       details: {
         totalEvents: status.totalEvents,
@@ -79,32 +96,78 @@ const telemetryService: PlatformService = {
 const executionEngineService: PlatformService = {
   descriptor: {
     name: "execution-engine",
-    version: "8.0.0",
+    version: "8.5.0",
     dependencies: ["supervisor", "telemetry"],
     priority: 3,
-    description: "Execution lifecycle, state machine, step orchestration",
+    description: "Execution lifecycle, state machine, step orchestration, budget, journal",
   },
   init() {
     const engine = initExecutionEngine();
-    // Initialize and start the execution GC with the engine's store
-    initExecutionGC(engine.getStore());
+    const store = engine.getStore();
+
+    // v8.1: Execution GC
+    initExecutionGC(store);
+
+    // v8.5: Runtime Safety Layer
+    initExecutionBudget(store);
+    initAdmissionGate();
+    initExecutionMonitor(store);
+    initExecutionJournal();
+    initSchedulerPressure();
+    initRuntimeWatchdog();
   },
   async start() {
+    // Start GC loop
     const gc = getExecutionGC();
     if (gc) {
       gc.start();
+    }
+
+    // Start execution monitor loop
+    const monitor = getExecutionMonitor();
+    if (monitor) {
+      // Wire monitor's onCancel to engine's failExecution
+      const engine = getExecutionEngine();
+      monitor.onCancel = async (executionId: string, reason: string) => {
+        runtimeLog("error", `Monitor cancelling stuck execution ${executionId.slice(0, 8)}: ${reason}`, {
+          component: "ExecutionEngine",
+        });
+        await engine.failExecution(executionId, reason);
+      };
+      monitor.start();
+    }
+
+    // Start runtime watchdog loop (meta-supervision)
+    const watchdog = getRuntimeWatchdog();
+    if (watchdog) {
+      watchdog.start();
     }
   },
   getStatus(): ServiceHealth {
     const engine = getExecutionEngine();
     const status = engine.getStatus();
+    const budget = getExecutionBudget();
+    const monitor = getExecutionMonitor();
+    const watchdog = getRuntimeWatchdog();
+    const journal = getExecutionJournal();
+    const admission = getAdmissionGate();
+    const pressure = getSchedulerPressure();
+
     return {
       status: "healthy",
-      message: `${status.runningCount} running, ${status.storeSize} executions stored`,
+      message: `${status.runningCount} running, ${status.storeSize} stored, safety layer active`,
       details: {
         runningCount: status.runningCount,
         storeSize: status.storeSize,
         stats: status.stats,
+        safetyLayer: {
+          budgetActive: !!budget,
+          admissionActive: !!admission,
+          monitorActive: monitor?.isRunning() ?? false,
+          watchdogActive: watchdog?.isRunning() ?? false,
+          journalActive: !!journal,
+          pressureActive: !!pressure,
+        },
       },
       checkedAt: Date.now(),
     };
@@ -150,10 +213,10 @@ const agentRuntimeService: PlatformService = {
 const schedulerService: PlatformService = {
   descriptor: {
     name: "scheduler",
-    version: "7.0.0",
+    version: "8.5.0",
     dependencies: ["supervisor", "agent-runtime"],
     priority: 5,
-    description: "Priority queue, rate limiting, retry with backoff",
+    description: "Priority queue, rate limiting, retry with backoff, pressure controller",
   },
   init() {
     initScheduler();
@@ -164,16 +227,22 @@ const schedulerService: PlatformService = {
       return { status: "unknown", message: "Scheduler not initialized", checkedAt: Date.now() };
     }
     const stats = scheduler.getStats();
+    const pressure = getSchedulerPressure();
+    const pressureLevel = pressure?.getCurrentLevel() ?? "low";
     return {
-      status: stats.isPaused ? "degraded" : "healthy",
-      message: `Queue: ${stats.queueSize}, Active: ${stats.activeTasks}, Completed: ${stats.completedTasks}`,
-      details: stats,
+      status: stats.isPaused ? "degraded" : (pressureLevel === "emergency" ? "unhealthy" : "healthy"),
+      message: `Queue: ${stats.queueSize}, Active: ${stats.activeTasks}, Pressure: ${pressureLevel}`,
+      details: { ...stats, pressureLevel },
       checkedAt: Date.now(),
     };
   },
   getMetrics() {
     const scheduler = getScheduler();
-    return scheduler ? scheduler.getStats() : {};
+    const pressure = getSchedulerPressure();
+    return {
+      scheduler: scheduler ? scheduler.getStats() : {},
+      pressure: pressure ? pressure.getStats() : null,
+    };
   },
 };
 
