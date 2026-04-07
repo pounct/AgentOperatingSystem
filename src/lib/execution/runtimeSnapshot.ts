@@ -18,6 +18,10 @@
 // ============================================================
 
 import { runtimeLog, getSupervisorStatus } from "@/lib/runtime-supervisor";
+import { getCircuitBreaker } from "./circuitBreaker";
+import { getExecutionEngine } from "./engine";
+import { getExecutionBudget } from "./executionBudget";
+import { getSchedulerPressure } from "./schedulerPressure";
 
 // ── Types ───────────────────────────────────────────────────
 
@@ -267,8 +271,6 @@ export class RuntimeSnapshotter {
       loopStates: [],
     };
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { getCircuitBreaker } = require("@/lib/execution/circuitBreaker");
       const breaker = getCircuitBreaker();
       if (breaker) {
         const stats = breaker.getStats();
@@ -304,8 +306,6 @@ export class RuntimeSnapshotter {
       storeSize: 0,
     };
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { getExecutionEngine } = require("@/lib/execution/engine");
       const engine = getExecutionEngine();
       if (engine) {
         const status = engine.getStatus();
@@ -325,8 +325,6 @@ export class RuntimeSnapshotter {
     // 4. Budget state (try dynamic import)
     let budgets: SnapshotBudgetState = { activeBudgets: 0 };
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { getExecutionBudget } = require("@/lib/execution/executionBudget");
       const budget = getExecutionBudget();
       if (budget) {
         const activeBudgets = budget.getActiveBudgets();
@@ -339,8 +337,6 @@ export class RuntimeSnapshotter {
     // 5. Pressure state (try dynamic import)
     let pressure: SnapshotPressureState = { currentLevel: "unknown" };
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { getSchedulerPressure } = require("@/lib/execution/schedulerPressure");
       const pressureCtrl = getSchedulerPressure();
       if (pressureCtrl) {
         const stats = pressureCtrl.getStats();

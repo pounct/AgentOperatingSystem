@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-require-imports */
 // ============================================================
 // Phoenix v8.9 — Chaos Test API
 //
@@ -59,6 +58,22 @@ import {
   getCircuitBreaker,
   initCircuitBreaker,
 } from "@/lib/execution/circuitBreaker";
+import {
+  getFailureClassifier,
+  initFailureClassifier,
+} from "@/lib/execution/failureClassifier";
+import {
+  getRestartRateLimiter,
+  initRestartRateLimiter,
+} from "@/lib/execution/restartRateLimiter";
+import {
+  getDependencyGraph,
+  initDependencyGraph,
+} from "@/lib/execution/dependencyGraph";
+import {
+  getRuntimeSnapshotter,
+  initRuntimeSnapshotter,
+} from "@/lib/execution/runtimeSnapshot";
 
 /** Chaos API guard — disabled unless CHAOS_ENABLED=true */
 function isChaosEnabled(): boolean {
@@ -252,7 +267,6 @@ export async function POST(request: Request) {
   if (action === "classify-failure") {
     const errorString = searchParams.get("error") ?? "unknown error";
     try {
-      const { getFailureClassifier, initFailureClassifier } = require("@/lib/execution/failureClassifier");
       const classifier = getFailureClassifier() ?? initFailureClassifier();
       const result = classifier.classify(errorString, loopName ?? undefined);
       return NextResponse.json({
@@ -275,7 +289,6 @@ export async function POST(request: Request) {
   // ══════════════════════════════════════════════════════════
   if (action === "rate-limit-status") {
     try {
-      const { getRestartRateLimiter, initRestartRateLimiter } = require("@/lib/execution/restartRateLimiter");
       const limiter = getRestartRateLimiter() ?? initRestartRateLimiter();
       return NextResponse.json({
         action: "rate-limit-status",
@@ -295,7 +308,6 @@ export async function POST(request: Request) {
   // ══════════════════════════════════════════════════════════
   if (action === "dependency-graph") {
     try {
-      const { getDependencyGraph, initDependencyGraph } = require("@/lib/execution/dependencyGraph");
       const graph = getDependencyGraph() ?? initDependencyGraph();
       return NextResponse.json({
         action: "dependency-graph",
@@ -316,7 +328,6 @@ export async function POST(request: Request) {
   // ══════════════════════════════════════════════════════════
   if (action === "snapshot") {
     try {
-      const { getRuntimeSnapshotter, initRuntimeSnapshotter } = require("@/lib/execution/runtimeSnapshot");
       const snapshotter = getRuntimeSnapshotter() ?? initRuntimeSnapshotter();
       const snapshot = snapshotter.capture();
       return NextResponse.json({
@@ -338,7 +349,6 @@ export async function POST(request: Request) {
   if (action === "snapshot-history") {
     const count = parseInt(searchParams.get("count") ?? "5", 10);
     try {
-      const { getRuntimeSnapshotter, initRuntimeSnapshotter } = require("@/lib/execution/runtimeSnapshot");
       const snapshotter = getRuntimeSnapshotter() ?? initRuntimeSnapshotter();
       const snapshots = snapshotter.getRecentSnapshots(count);
       return NextResponse.json({
@@ -368,7 +378,6 @@ export async function POST(request: Request) {
     }
 
     try {
-      const { getDependencyGraph, initDependencyGraph } = require("@/lib/execution/dependencyGraph");
       const graph = getDependencyGraph() ?? initDependencyGraph();
       const paused = graph.notifyFailure(loopName, "chaos: simulated failure");
       return NextResponse.json({
@@ -398,7 +407,6 @@ export async function POST(request: Request) {
     }
 
     try {
-      const { getDependencyGraph, initDependencyGraph } = require("@/lib/execution/dependencyGraph");
       const graph = getDependencyGraph() ?? initDependencyGraph();
       const resumed = graph.notifyRecovery(loopName);
       return NextResponse.json({
@@ -498,29 +506,9 @@ export async function GET() {
         total_closes: l.totalCloseCount,
       })),
     },
-    rate_limiter: (() => {
-      try {
-        const { getRestartRateLimiter } = require("@/lib/execution/restartRateLimiter");
-        return getRestartRateLimiter()?.getStats() ?? null;
-      } catch { return null; }
-    })(),
-    failure_classifier: (() => {
-      try {
-        const { getFailureClassifier } = require("@/lib/execution/failureClassifier");
-        return getFailureClassifier()?.getStats() ?? null;
-      } catch { return null; }
-    })(),
-    dependency_graph: (() => {
-      try {
-        const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
-        return getDependencyGraph()?.getStats() ?? null;
-      } catch { return null; }
-    })(),
-    snapshot: (() => {
-      try {
-        const { getRuntimeSnapshotter } = require("@/lib/execution/runtimeSnapshot");
-        return getRuntimeSnapshotter()?.getStats() ?? null;
-      } catch { return null; }
-    })(),
+    rate_limiter: getRestartRateLimiter()?.getStats() ?? null,
+    failure_classifier: getFailureClassifier()?.getStats() ?? null,
+    dependency_graph: getDependencyGraph()?.getStats() ?? null,
+    snapshot: getRuntimeSnapshotter()?.getStats() ?? null,
   });
 }

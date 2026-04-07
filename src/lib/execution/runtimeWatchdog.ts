@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-require-imports */
 // ============================================================
 // Phoenix v8.9 — Runtime Watchdog
 //
@@ -39,6 +38,9 @@ import {
   type LoopPriority,
 } from "@/lib/runtime-supervisor";
 import { getCircuitBreaker } from "./circuitBreaker";
+import { getFailureClassifier } from "./failureClassifier";
+import { getDependencyGraph } from "./dependencyGraph";
+import { getRestartRateLimiter } from "./restartRateLimiter";
 
 // ── Types ───────────────────────────────────────────────────
 
@@ -273,7 +275,6 @@ export class RuntimeWatchdog {
           description: string;
         } | null = null;
         try {
-          const { getFailureClassifier } = require("@/lib/execution/failureClassifier");
           const classifier = getFailureClassifier();
           if (classifier) {
             const result = classifier.classify(
@@ -288,7 +289,6 @@ export class RuntimeWatchdog {
 
         // v8.9: Notify dependency graph of the failure
         try {
-          const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
           getDependencyGraph()?.notifyFailure(loopStatus.name, staleReason);
         } catch {
           // Dependency graph not available
@@ -297,7 +297,6 @@ export class RuntimeWatchdog {
         // v8.7: Check restart rate limiter before circuit breaker
         let rateLimited = false;
         try {
-          const { getRestartRateLimiter } = require("@/lib/execution/restartRateLimiter");
           const limiter = getRestartRateLimiter();
           if (limiter) {
             const rateResult = limiter.checkRestart(loopStatus.name);
@@ -357,7 +356,6 @@ export class RuntimeWatchdog {
                 breaker?.recordFailure(loopName);
                 // Notify dependency graph of recovery
                 try {
-                  const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
                   getDependencyGraph()?.notifyRecovery(loopName);
                 } catch {
                   // Dependency graph not available
@@ -383,7 +381,6 @@ export class RuntimeWatchdog {
 
               // v8.9: Notify dependency graph of recovery
               try {
-                const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
                 getDependencyGraph()?.notifyRecovery(loopStatus.name);
               } catch {
                 // Dependency graph not available
@@ -467,7 +464,6 @@ export class RuntimeWatchdog {
     let depGraphStats: Record<string, unknown> | null = null;
 
     try {
-      const { getRestartRateLimiter } = require("@/lib/execution/restartRateLimiter");
       const limiter = getRestartRateLimiter();
       if (limiter) {
         rateLimiterActive = true;
@@ -476,7 +472,6 @@ export class RuntimeWatchdog {
     } catch { /* not available */ }
 
     try {
-      const { getFailureClassifier } = require("@/lib/execution/failureClassifier");
       const classifier = getFailureClassifier();
       if (classifier) {
         classifierActive = true;
@@ -485,7 +480,6 @@ export class RuntimeWatchdog {
     } catch { /* not available */ }
 
     try {
-      const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
       const graph = getDependencyGraph();
       if (graph) {
         depGraphActive = true;

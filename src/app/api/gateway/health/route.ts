@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-require-imports */
 /**
  * GET /api/gateway/health
  *
@@ -39,6 +38,8 @@ import {
   getExecutionBudget, getAdmissionGate, getExecutionMonitor,
   getRuntimeWatchdog, getSchedulerPressure, getExecutionJournal,
   getCircuitBreaker, initCircuitBreaker,
+  getRestartRateLimiter, getFailureClassifier,
+  getDependencyGraph, getRuntimeSnapshotter,
 } from "@/lib/execution";
 
 export const dynamic = "force-dynamic";
@@ -252,41 +253,27 @@ export async function GET() {
               total_assessments: pressure.totalAssessments,
               level_counts: pressure.levelCounts,
             } : null,
-            rate_limiter: (() => {
-              try {
-                const { getRestartRateLimiter } = require("@/lib/execution/restartRateLimiter");
-                return getRestartRateLimiter()?.getStats() ?? null;
-              } catch { return null; }
-            })(),
+            rate_limiter: getRestartRateLimiter()?.getStats() ?? null,
             failure_classifier: (() => {
-              try {
-                const { getFailureClassifier } = require("@/lib/execution/failureClassifier");
-                const stats = getFailureClassifier()?.getStats();
-                return stats ? {
-                  totalClassified: stats.totalClassified,
-                  byCategory: stats.byCategory,
-                } : null;
-              } catch { return null; }
+              const stats = getFailureClassifier()?.getStats();
+              return stats ? {
+                totalClassified: stats.totalClassified,
+                byCategory: stats.byCategory,
+              } : null;
             })(),
             dependency_graph: (() => {
-              try {
-                const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
-                const stats = getDependencyGraph()?.getStats();
-                return stats ? {
-                  pausedLoops: stats.pausedLoops,
-                  criticalFailures: stats.criticalFailures,
-                } : null;
-              } catch { return null; }
+              const stats = getDependencyGraph()?.getStats();
+              return stats ? {
+                pausedLoops: stats.pausedLoops,
+                criticalFailures: stats.criticalFailures,
+              } : null;
             })(),
             snapshot: (() => {
-              try {
-                const { getRuntimeSnapshotter } = require("@/lib/execution/runtimeSnapshot");
-                const stats = getRuntimeSnapshotter()?.getStats();
-                return stats ? {
-                  sequence: stats.sequence,
-                  lastCapturedAt: stats.lastCapturedAt,
-                } : null;
-              } catch { return null; }
+              const stats = getRuntimeSnapshotter()?.getStats();
+              return stats ? {
+                sequence: stats.sequence,
+                lastCapturedAt: stats.lastCapturedAt,
+              } : null;
             })(),
           };
         })(),

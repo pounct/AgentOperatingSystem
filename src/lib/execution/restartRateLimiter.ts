@@ -18,6 +18,8 @@
 // Pattern: Token bucket variant — burst allowed, sustained throttled
 // ============================================================
 
+import { runtimeLog, getSupervisorStatus } from "@/lib/runtime-supervisor";
+
 // ── Types ───────────────────────────────────────────────────
 
 /** Rate limiter configuration */
@@ -271,14 +273,8 @@ export class RestartRateLimiter {
     const now = Date.now();
     // Discover loops from known registrations
     const supervisorLoops: string[] = [];
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { getSupervisorStatus } = require("@/lib/runtime-supervisor");
-      const status = getSupervisorStatus();
-      for (const l of status.loops) supervisorLoops.push(l.name);
-    } catch {
-      // Supervisor not available
-    }
+    const status = getSupervisorStatus();
+    for (const l of status.loops) supervisorLoops.push(l.name);
 
     // Discover loops
     const loopNames = new Set([
@@ -336,16 +332,9 @@ export function initRestartRateLimiter(
   const g = globalThis as unknown as Record<string, unknown>;
   if (!g[RATE_LIMITER_KEY]) {
     g[RATE_LIMITER_KEY] = new RestartRateLimiter(config);
-    // Use require for runtimeLog to avoid circular deps
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { runtimeLog } = require("@/lib/runtime-supervisor");
-      runtimeLog("info", "Phoenix Restart Rate Limiter v8.7 initialized", {
-        component: "RestartRateLimiter",
-      });
-    } catch {
-      // Fallback if supervisor not loaded yet
-    }
+    runtimeLog("info", "Phoenix Restart Rate Limiter v8.7 initialized", {
+      component: "RestartRateLimiter",
+    });
   }
   return g[RATE_LIMITER_KEY] as RestartRateLimiter;
 }

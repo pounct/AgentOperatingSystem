@@ -36,7 +36,7 @@ import { initScheduler, getScheduler } from "@/lib/agent";
 import { initCircuitBreaker } from "@/lib/execution/circuitBreaker";
 import { initRestartRateLimiter } from "@/lib/execution/restartRateLimiter";
 import { initFailureClassifier } from "@/lib/execution/failureClassifier";
-import { initRuntimeSnapshotter } from "@/lib/execution/runtimeSnapshot";
+import { initRuntimeSnapshotter, getRuntimeSnapshotter } from "@/lib/execution/runtimeSnapshot";
 import { initDependencyGraph } from "@/lib/execution/dependencyGraph";
 
 // ── Service: Runtime Supervisor ─────────────────────────────
@@ -160,8 +160,6 @@ const executionEngineService: PlatformService = {
     }
 
     // v8.8: Start runtime snapshotter
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { getRuntimeSnapshotter } = require("@/lib/execution/runtimeSnapshot");
     const snapshotter = getRuntimeSnapshotter();
     if (snapshotter && !snapshotter.isRunning()) {
       snapshotter.start();
