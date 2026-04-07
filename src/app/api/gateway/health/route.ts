@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 /**
  * GET /api/gateway/health
  *
@@ -7,6 +8,9 @@
  * v8: Platform kernel, execution engine, telemetry integration.
  * v8.5: Runtime Safety Layer (budget, admission, monitor, watchdog, pressure, journal).
  * v8.6: Circuit Breaker (restart storm prevention), Chaos API.
+ * v8.7: Restart Rate Limiter, Failure Classifier.
+ * v8.8: Runtime State Snapshotter (crash recovery).
+ * v8.9: Dependency Failure Graph (loop dependency awareness).
  */
 
 import { NextResponse } from "next/server";
@@ -67,7 +71,7 @@ export async function GET() {
     return NextResponse.json({
       status: "healthy",
       provider: "phoenix-agent-platform",
-      version: "8.6.0",
+      version: "8.9.0",
       architecture: "Agent Execution Platform",
       uptime_seconds: Math.floor((Date.now() - getGatewayStartTime()) / 1000),
       providers: providers.map((p) => ({
@@ -248,6 +252,42 @@ export async function GET() {
               total_assessments: pressure.totalAssessments,
               level_counts: pressure.levelCounts,
             } : null,
+            rate_limiter: (() => {
+              try {
+                const { getRestartRateLimiter } = require("@/lib/execution/restartRateLimiter");
+                return getRestartRateLimiter()?.getStats() ?? null;
+              } catch { return null; }
+            })(),
+            failure_classifier: (() => {
+              try {
+                const { getFailureClassifier } = require("@/lib/execution/failureClassifier");
+                const stats = getFailureClassifier()?.getStats();
+                return stats ? {
+                  totalClassified: stats.totalClassified,
+                  byCategory: stats.byCategory,
+                } : null;
+              } catch { return null; }
+            })(),
+            dependency_graph: (() => {
+              try {
+                const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
+                const stats = getDependencyGraph()?.getStats();
+                return stats ? {
+                  pausedLoops: stats.pausedLoops,
+                  criticalFailures: stats.criticalFailures,
+                } : null;
+              } catch { return null; }
+            })(),
+            snapshot: (() => {
+              try {
+                const { getRuntimeSnapshotter } = require("@/lib/execution/runtimeSnapshot");
+                const stats = getRuntimeSnapshotter()?.getStats();
+                return stats ? {
+                  sequence: stats.sequence,
+                  lastCapturedAt: stats.lastCapturedAt,
+                } : null;
+              } catch { return null; }
+            })(),
           };
         })(),
         telemetry: {

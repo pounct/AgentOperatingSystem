@@ -1,5 +1,6 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 // ============================================================
-// Phoenix v8.6 — Chaos Test API
+// Phoenix v8.9 — Chaos Test API
 //
 // POST /api/chaos/kill-loop?name=scheduler
 //   - Stops a supervisor loop immediately
@@ -17,6 +18,27 @@
 //
 // POST /api/chaos/circuit-breaker/force-open?name=scheduler
 //   - Force-opens a loop's circuit
+//
+// POST /api/chaos/classify-failure?error=ECONNRESET&name=scheduler
+//   - Classify a test error string using the failure classifier
+//
+// GET  /api/chaos/rate-limit-status
+//   - Return restart rate limiter stats
+//
+// GET  /api/chaos/dependency-graph
+//   - Return dependency graph stats + DOT format
+//
+// POST /api/chaos/snapshot
+//   - Capture an immediate snapshot and return it
+//
+// GET  /api/chaos/snapshot-history?count=5
+//   - Return the last N snapshots
+//
+// POST /api/chaos/dependency-fail?name=scheduler
+//   - Simulate a dependency failure notification
+//
+// POST /api/chaos/dependency-recover?name=scheduler
+//   - Simulate a dependency recovery notification
 //
 // GET  /api/chaos/status
 //   - Returns full chaos test state (watchdog, circuit breaker, all loops)
@@ -225,6 +247,176 @@ export async function POST(request: Request) {
   }
 
   // ══════════════════════════════════════════════════════════
+  // ACTION: classify-failure
+  // ══════════════════════════════════════════════════════════
+  if (action === "classify-failure") {
+    const errorString = searchParams.get("error") ?? "unknown error";
+    try {
+      const { getFailureClassifier, initFailureClassifier } = require("@/lib/execution/failureClassifier");
+      const classifier = getFailureClassifier() ?? initFailureClassifier();
+      const result = classifier.classify(errorString, loopName ?? undefined);
+      return NextResponse.json({
+        action: "classify-failure",
+        error: errorString,
+        loop: loopName ?? "unknown",
+        classification: result,
+      });
+    } catch (err) {
+      const errorStr = err instanceof Error ? err.message : String(err);
+      return NextResponse.json(
+        { error: `Failure classifier not available: ${errorStr}` },
+        { status: 500 }
+      );
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // ACTION: rate-limit-status
+  // ══════════════════════════════════════════════════════════
+  if (action === "rate-limit-status") {
+    try {
+      const { getRestartRateLimiter, initRestartRateLimiter } = require("@/lib/execution/restartRateLimiter");
+      const limiter = getRestartRateLimiter() ?? initRestartRateLimiter();
+      return NextResponse.json({
+        action: "rate-limit-status",
+        stats: limiter.getStats(),
+      });
+    } catch (err) {
+      const errorStr = err instanceof Error ? err.message : String(err);
+      return NextResponse.json(
+        { error: `Restart rate limiter not available: ${errorStr}` },
+        { status: 500 }
+      );
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // ACTION: dependency-graph
+  // ══════════════════════════════════════════════════════════
+  if (action === "dependency-graph") {
+    try {
+      const { getDependencyGraph, initDependencyGraph } = require("@/lib/execution/dependencyGraph");
+      const graph = getDependencyGraph() ?? initDependencyGraph();
+      return NextResponse.json({
+        action: "dependency-graph",
+        stats: graph.getStats(),
+        dot_format: graph.toDot(),
+      });
+    } catch (err) {
+      const errorStr = err instanceof Error ? err.message : String(err);
+      return NextResponse.json(
+        { error: `Dependency graph not available: ${errorStr}` },
+        { status: 500 }
+      );
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // ACTION: snapshot
+  // ══════════════════════════════════════════════════════════
+  if (action === "snapshot") {
+    try {
+      const { getRuntimeSnapshotter, initRuntimeSnapshotter } = require("@/lib/execution/runtimeSnapshot");
+      const snapshotter = getRuntimeSnapshotter() ?? initRuntimeSnapshotter();
+      const snapshot = snapshotter.capture();
+      return NextResponse.json({
+        action: "snapshot",
+        snapshot,
+      });
+    } catch (err) {
+      const errorStr = err instanceof Error ? err.message : String(err);
+      return NextResponse.json(
+        { error: `Runtime snapshotter not available: ${errorStr}` },
+        { status: 500 }
+      );
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // ACTION: snapshot-history
+  // ══════════════════════════════════════════════════════════
+  if (action === "snapshot-history") {
+    const count = parseInt(searchParams.get("count") ?? "5", 10);
+    try {
+      const { getRuntimeSnapshotter, initRuntimeSnapshotter } = require("@/lib/execution/runtimeSnapshot");
+      const snapshotter = getRuntimeSnapshotter() ?? initRuntimeSnapshotter();
+      const snapshots = snapshotter.getRecentSnapshots(count);
+      return NextResponse.json({
+        action: "snapshot-history",
+        count: snapshots.length,
+        requested: count,
+        snapshots,
+      });
+    } catch (err) {
+      const errorStr = err instanceof Error ? err.message : String(err);
+      return NextResponse.json(
+        { error: `Runtime snapshotter not available: ${errorStr}` },
+        { status: 500 }
+      );
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // ACTION: dependency-fail
+  // ══════════════════════════════════════════════════════════
+  if (action === "dependency-fail") {
+    if (!loopName) {
+      return NextResponse.json(
+        { error: "Missing ?name=<loopName>" },
+        { status: 400 }
+      );
+    }
+
+    try {
+      const { getDependencyGraph, initDependencyGraph } = require("@/lib/execution/dependencyGraph");
+      const graph = getDependencyGraph() ?? initDependencyGraph();
+      const paused = graph.notifyFailure(loopName, "chaos: simulated failure");
+      return NextResponse.json({
+        action: "dependency-fail",
+        loop: loopName,
+        paused_dependents: paused,
+        stats: graph.getStats(),
+      });
+    } catch (err) {
+      const errorStr = err instanceof Error ? err.message : String(err);
+      return NextResponse.json(
+        { error: `Dependency graph not available: ${errorStr}` },
+        { status: 500 }
+      );
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // ACTION: dependency-recover
+  // ══════════════════════════════════════════════════════════
+  if (action === "dependency-recover") {
+    if (!loopName) {
+      return NextResponse.json(
+        { error: "Missing ?name=<loopName>" },
+        { status: 400 }
+      );
+    }
+
+    try {
+      const { getDependencyGraph, initDependencyGraph } = require("@/lib/execution/dependencyGraph");
+      const graph = getDependencyGraph() ?? initDependencyGraph();
+      const resumed = graph.notifyRecovery(loopName);
+      return NextResponse.json({
+        action: "dependency-recover",
+        loop: loopName,
+        resumed_loops: resumed,
+        stats: graph.getStats(),
+      });
+    } catch (err) {
+      const errorStr = err instanceof Error ? err.message : String(err);
+      return NextResponse.json(
+        { error: `Dependency graph not available: ${errorStr}` },
+        { status: 500 }
+      );
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
   // Unknown action
   // ══════════════════════════════════════════════════════════
   return NextResponse.json(
@@ -236,6 +428,13 @@ export async function POST(request: Request) {
         "inject-failure ?name=<loopName>&count=<N>",
         "circuit-breaker/reset ?name=<loopName>",
         "circuit-breaker/force-open ?name=<loopName>",
+        "classify-failure ?error=<errorString>&name=<loopName>",
+        "rate-limit-status",
+        "dependency-graph",
+        "snapshot",
+        "snapshot-history ?count=<N>",
+        "dependency-fail ?name=<loopName>",
+        "dependency-recover ?name=<loopName>",
       ],
     },
     { status: 400 }
@@ -256,7 +455,7 @@ export async function GET() {
 
   return NextResponse.json({
     chaos_api: "enabled",
-    version: "8.6.0",
+    version: "8.9.0",
     timestamp: Date.now(),
     supervisor: {
       pid: supervisor.pid,
@@ -299,5 +498,29 @@ export async function GET() {
         total_closes: l.totalCloseCount,
       })),
     },
+    rate_limiter: (() => {
+      try {
+        const { getRestartRateLimiter } = require("@/lib/execution/restartRateLimiter");
+        return getRestartRateLimiter()?.getStats() ?? null;
+      } catch { return null; }
+    })(),
+    failure_classifier: (() => {
+      try {
+        const { getFailureClassifier } = require("@/lib/execution/failureClassifier");
+        return getFailureClassifier()?.getStats() ?? null;
+      } catch { return null; }
+    })(),
+    dependency_graph: (() => {
+      try {
+        const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
+        return getDependencyGraph()?.getStats() ?? null;
+      } catch { return null; }
+    })(),
+    snapshot: (() => {
+      try {
+        const { getRuntimeSnapshotter } = require("@/lib/execution/runtimeSnapshot");
+        return getRuntimeSnapshotter()?.getStats() ?? null;
+      } catch { return null; }
+    })(),
   });
 }

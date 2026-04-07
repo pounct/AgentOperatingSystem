@@ -246,7 +246,7 @@ export default function Dashboard() {
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="font-medium">Phoenix Agent OS</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
-                <span>v8.6</span>
+                <span>v8.9</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
                 <span>Agent Execution Platform</span>
               </div>

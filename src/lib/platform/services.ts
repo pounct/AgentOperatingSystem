@@ -1,5 +1,5 @@
 // ============================================================
-// Phoenix v8.5 Platform — Service Definitions
+// Phoenix v8.9 Platform — Service Definitions
 //
 // Defines all platform services as PlatformService instances
 // that can be registered with the kernel.
@@ -7,13 +7,11 @@
 // Service dependency order:
 //   supervisor → telemetry → execution-engine → agent-runtime → scheduler
 //
-// v8.5: Added safety layer initialization:
-//   - ExecutionBudget (live consumption)
-//   - ExecutionAdmissionGate (pre-execution control)
-//   - ExecutionMonitor (heartbeat stuck detection)
-//   - RuntimeWatchdog (meta-supervision)
-//   - SchedulerPressureController (adaptive scheduling)
-//   - ExecutionJournal (append-only step log)
+// v8.5: Safety layer (budget, admission, monitor, watchdog, pressure, journal)
+// v8.6: Circuit breaker (restart storm prevention)
+// v8.7: Restart rate limiter + failure classification (smart recovery)
+// v8.8: Runtime state snapshot (crash recovery)
+// v8.9: Dependency failure graph (loop dependency awareness)
 // ============================================================
 
 import type {
@@ -35,6 +33,11 @@ import {
 } from "@/lib/execution";
 import { getAgentStats, getRuntimeStatus, getMemoryStats } from "@/lib/agent";
 import { initScheduler, getScheduler } from "@/lib/agent";
+import { initCircuitBreaker } from "@/lib/execution/circuitBreaker";
+import { initRestartRateLimiter } from "@/lib/execution/restartRateLimiter";
+import { initFailureClassifier } from "@/lib/execution/failureClassifier";
+import { initRuntimeSnapshotter } from "@/lib/execution/runtimeSnapshot";
+import { initDependencyGraph } from "@/lib/execution/dependencyGraph";
 
 // ── Service: Runtime Supervisor ─────────────────────────────
 
@@ -96,10 +99,10 @@ const telemetryService: PlatformService = {
 const executionEngineService: PlatformService = {
   descriptor: {
     name: "execution-engine",
-    version: "8.5.0",
+    version: "8.9.0",
     dependencies: ["supervisor", "telemetry"],
     priority: 3,
-    description: "Execution lifecycle, state machine, step orchestration, budget, journal",
+    description: "Execution lifecycle, state machine, step orchestration, safety layer, resilience",
   },
   init() {
     const engine = initExecutionEngine();
@@ -115,6 +118,19 @@ const executionEngineService: PlatformService = {
     initExecutionJournal();
     initSchedulerPressure();
     initRuntimeWatchdog();
+
+    // v8.6: Circuit Breaker
+    initCircuitBreaker();
+
+    // v8.7: Restart Rate Limiter + Failure Classifier
+    initRestartRateLimiter();
+    initFailureClassifier();
+
+    // v8.8: Runtime State Snapshot
+    initRuntimeSnapshotter();
+
+    // v8.9: Dependency Failure Graph
+    initDependencyGraph();
   },
   async start() {
     // Start GC loop
@@ -142,6 +158,14 @@ const executionEngineService: PlatformService = {
     if (watchdog) {
       watchdog.start();
     }
+
+    // v8.8: Start runtime snapshotter
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getRuntimeSnapshotter } = require("@/lib/execution/runtimeSnapshot");
+    const snapshotter = getRuntimeSnapshotter();
+    if (snapshotter && !snapshotter.isRunning()) {
+      snapshotter.start();
+    }
   },
   getStatus(): ServiceHealth {
     const engine = getExecutionEngine();
@@ -155,7 +179,7 @@ const executionEngineService: PlatformService = {
 
     return {
       status: "healthy",
-      message: `${status.runningCount} running, ${status.storeSize} stored, safety layer active`,
+      message: `${status.runningCount} running, ${status.storeSize} stored, resilience layer active`,
       details: {
         runningCount: status.runningCount,
         storeSize: status.storeSize,

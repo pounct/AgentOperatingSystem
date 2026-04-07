@@ -1,5 +1,6 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 // ============================================================
-// Phoenix v8.6 — Runtime Watchdog
+// Phoenix v8.9 — Runtime Watchdog
 //
 // Meta-supervision layer that monitors ALL supervisor loops.
 // Detects silent failures where a bug in one loop kills it
@@ -10,10 +11,18 @@
 // that checks every other loop's lastRunAt. If a loop hasn't
 // ticked within N×baseInterval, the watchdog restarts it.
 //
-// v8.6: Now integrates with LoopCircuitBreaker to prevent
+// v8.6: Integrates with LoopCircuitBreaker to prevent
 // cascading restart storms. Before restarting a stale loop,
 // checks circuit breaker state (CLOSED/HALF_OPEN/OPEN).
 // Records failures in the circuit breaker on each restart.
+//
+// v8.7: Integrates with RestartRateLimiter (pacing) and
+// FailureClassifier (smart recovery strategies). Rate limiter
+// gates restart attempts; classifier determines strategy.
+//
+// v8.9: Integrates with DependencyGraph for loop dependency
+// awareness. Notifies graph on failure/recovery to cascade
+// pause/resume dependent loops.
 //
 // Checks: scheduler alive? gc alive? recovery alive?
 //         telemetry alive? kernel alive? execution-monitor alive?
@@ -91,6 +100,15 @@ export interface WatchdogStats {
   selfRunning: boolean;
   /** Active configuration */
   config: WatchdogConfig;
+  /** v8.7-v8.9 resilience layer status */
+  resilience: {
+    rate_limiter_active: boolean;
+    classifier_active: boolean;
+    dependency_graph_active: boolean;
+    rate_limit_stats: Record<string, unknown> | null;
+    classifier_stats: Record<string, unknown> | null;
+    dependency_stats: Record<string, unknown> | null;
+  };
 }
 
 // ── RuntimeWatchdog ─────────────────────────────────────────
@@ -244,13 +262,77 @@ export class RuntimeWatchdog {
         staleThisCheck++;
         this.stats.totalStaleDetected++;
 
+        const staleReason = `no tick for ${Math.round(staleMs / 1000)}s (max: ${Math.round(maxAllowedStaleMs / 1000)}s)`;
+
+        // v8.7: Classify the failure as TIMEOUT (stale loop timed out)
+        let classification: {
+          strategy: string;
+          weight: number;
+          extraDelayMs: number;
+          category: string;
+          description: string;
+        } | null = null;
+        try {
+          const { getFailureClassifier } = require("@/lib/execution/failureClassifier");
+          const classifier = getFailureClassifier();
+          if (classifier) {
+            const result = classifier.classify(
+              `LOOP_STALE: ${loopStatus.name} — ${staleReason}`,
+              loopStatus.name
+            );
+            classification = result;
+          }
+        } catch {
+          // Failure classifier not available
+        }
+
+        // v8.9: Notify dependency graph of the failure
+        try {
+          const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
+          getDependencyGraph()?.notifyFailure(loopStatus.name, staleReason);
+        } catch {
+          // Dependency graph not available
+        }
+
+        // v8.7: Check restart rate limiter before circuit breaker
+        let rateLimited = false;
+        try {
+          const { getRestartRateLimiter } = require("@/lib/execution/restartRateLimiter");
+          const limiter = getRestartRateLimiter();
+          if (limiter) {
+            const rateResult = limiter.checkRestart(loopStatus.name);
+            if (!rateResult.allowed) {
+              rateLimited = true;
+              this.stats.totalRestartFailures++;
+              runtimeLog("error", `Watchdog RATE-LIMITED restart of "${loopStatus.name}" — ${rateResult.reason} (wait ${Math.round(rateResult.waitMs / 1000)}s, classifier: ${classification?.category ?? "N/A"})`, {
+                component: "RuntimeWatchdog",
+              });
+            }
+          }
+        } catch {
+          // Rate limiter not available
+        }
+
+        if (rateLimited) continue;
+
         // v8.6: Check circuit breaker before restarting
         const breaker = getCircuitBreaker();
         const circuitState = breaker?.getLoopState(loopStatus.name);
 
-        runtimeLog("error", `Stale loop detected: "${loopStatus.name}" — no tick for ${Math.round(staleMs / 1000)}s (max allowed: ${Math.round(maxAllowedStaleMs / 1000)}s, priority: ${loopStatus.priority}, circuit: ${circuitState?.state ?? "N/A"})`, {
+        runtimeLog("error", `Stale loop detected: "${loopStatus.name}" — ${staleReason} (priority: ${loopStatus.priority}, circuit: ${circuitState?.state ?? "N/A"}, classifier: ${classification?.category ?? "N/A"}, strategy: ${classification?.strategy ?? "default"})`, {
           component: "RuntimeWatchdog",
         });
+
+        // v8.7: Apply failure classifier strategies to circuit breaker
+        if (classification) {
+          if (classification.strategy === "open_circuit_fast") {
+            // Record extra failures (weight - 1) to force circuit open faster
+            for (let w = 1; w < classification.weight; w++) {
+              breaker?.recordFailure(loopStatus.name);
+            }
+          }
+          // pause_dependents: already handled above via dependency graph notifyFailure
+        }
 
         // Auto-restart if configured AND circuit breaker allows it
         if (this.config.autoRestart) {
@@ -261,6 +343,35 @@ export class RuntimeWatchdog {
             });
             // Still record the failure for the circuit breaker
             breaker?.recordFailure(loopStatus.name);
+          } else if (classification && classification.extraDelayMs > 0) {
+            // v8.7: Delayed restart based on classifier recommendation
+            runtimeLog("warn", `Watchdog scheduling DELAYED restart of "${loopStatus.name}" in ${classification.extraDelayMs}ms (strategy: ${classification.strategy}, category: ${classification.category})`, {
+              component: "RuntimeWatchdog",
+            });
+            const delayMs = classification.extraDelayMs;
+            const loopName = loopStatus.name;
+            setTimeout(() => {
+              try {
+                stopLoop(loopName);
+                startLoop(loopName);
+                breaker?.recordFailure(loopName);
+                // Notify dependency graph of recovery
+                try {
+                  const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
+                  getDependencyGraph()?.notifyRecovery(loopName);
+                } catch {
+                  // Dependency graph not available
+                }
+                runtimeLog("warn", `Watchdog completed delayed restart of "${loopName}"`, {
+                  component: "RuntimeWatchdog",
+                });
+              } catch (err) {
+                const errorStr = err instanceof Error ? err.message : String(err);
+                runtimeLog("error", `Watchdog failed delayed restart of "${loopName}": ${errorStr}`, {
+                  component: "RuntimeWatchdog",
+                });
+              }
+            }, delayMs);
           } else {
             try {
               stopLoop(loopStatus.name);
@@ -270,7 +381,15 @@ export class RuntimeWatchdog {
               // Record failure in circuit breaker (watchdog restart = loop was failing)
               breaker?.recordFailure(loopStatus.name);
 
-              runtimeLog("warn", `Watchdog restarted stale loop "${loopStatus.name}" (total restarts: ${this.stats.totalRestarts}, circuit: ${circuitState?.state ?? "CLOSED"})`, {
+              // v8.9: Notify dependency graph of recovery
+              try {
+                const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
+                getDependencyGraph()?.notifyRecovery(loopStatus.name);
+              } catch {
+                // Dependency graph not available
+              }
+
+              runtimeLog("warn", `Watchdog restarted stale loop "${loopStatus.name}" (total restarts: ${this.stats.totalRestarts}, circuit: ${circuitState?.state ?? "CLOSED"}, classifier: ${classification?.category ?? "N/A"})`, {
                 component: "RuntimeWatchdog",
               });
             } catch (err) {
@@ -339,6 +458,41 @@ export class RuntimeWatchdog {
    */
   getStats(): WatchdogStats {
     const statuses = this.getLoopStatuses();
+    // v8.7-v8.9: Gather resilience layer stats
+    let rateLimiterActive = false;
+    let classifierActive = false;
+    let depGraphActive = false;
+    let rateLimitStats: Record<string, unknown> | null = null;
+    let classifierStats: Record<string, unknown> | null = null;
+    let depGraphStats: Record<string, unknown> | null = null;
+
+    try {
+      const { getRestartRateLimiter } = require("@/lib/execution/restartRateLimiter");
+      const limiter = getRestartRateLimiter();
+      if (limiter) {
+        rateLimiterActive = true;
+        rateLimitStats = limiter.getStats() as unknown as Record<string, unknown>;
+      }
+    } catch { /* not available */ }
+
+    try {
+      const { getFailureClassifier } = require("@/lib/execution/failureClassifier");
+      const classifier = getFailureClassifier();
+      if (classifier) {
+        classifierActive = true;
+        classifierStats = classifier.getStats() as unknown as Record<string, unknown>;
+      }
+    } catch { /* not available */ }
+
+    try {
+      const { getDependencyGraph } = require("@/lib/execution/dependencyGraph");
+      const graph = getDependencyGraph();
+      if (graph) {
+        depGraphActive = true;
+        depGraphStats = graph.getStats() as unknown as Record<string, unknown>;
+      }
+    } catch { /* not available */ }
+
     return {
       totalChecks: this.stats.totalChecks,
       totalStaleDetected: this.stats.totalStaleDetected,
@@ -349,6 +503,14 @@ export class RuntimeWatchdog {
       lastCheckAt: this.stats.lastCheckAt,
       selfRunning: this.running,
       config: { ...this.config },
+      resilience: {
+        rate_limiter_active: rateLimiterActive,
+        classifier_active: classifierActive,
+        dependency_graph_active: depGraphActive,
+        rate_limit_stats: rateLimitStats,
+        classifier_stats: classifierStats,
+        dependency_stats: depGraphStats,
+      },
     };
   }
 

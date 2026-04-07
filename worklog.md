@@ -621,11 +621,57 @@ Work Log:
 - Updated `src/lib/platform/types.ts`:
   - Added `ExecutionPolicy` interface with 8 limit fields and full JSDoc
   - Added `policy?: Partial<ExecutionPolicy>` field to `ExecutionRecord`
-  - Added `policyViolation?: { policy: string; limit: number; actual: number; timestamp: number }` field to `ExecutionRecord`
-- Updated `src/lib/execution/engine.ts`:
-  - Added `private policyEnforcer: ExecutionPolicyEnforcer` field, initialized in constructor with store
-  - Added `ExecutionPolicy` to type imports
-  - Updated `CreateExecutionParams` to accept optional `policy?: Partial<ExecutionPolicy>`
+---
+Task ID: 2
+Agent: integration-updater
+Task: Integrate v8.7-v8.9 resilience mechanisms into watchdog, chaos API, and health endpoint
+
+Work Log:
+- Updated `src/lib/execution/runtimeWatchdog.ts` — integrated 3-layer resilience protection:
+  - Restart Rate Limiter: calls `checkRestart()` before circuit breaker check; if rate limited, logs and skips restart entirely
+  - Failure Classifier: classifies stale loops as TIMEOUT; applies strategy-based actions:
+    - `open_circuit_fast`: records extra failures (weight-1) in circuit breaker
+    - `pause_dependents`: delegates to dependency graph (already notified)
+    - `extraDelayMs > 0`: schedules delayed restart via setTimeout
+  - Dependency Graph: calls `notifyFailure()` on stale detection, `notifyRecovery()` on successful restart
+  - Updated `WatchdogStats` interface with `resilience` field containing rate_limiter/classifier/dependency_graph active flags and stats
+  - Updated `getStats()` to dynamically gather resilience layer stats via require()
+- Updated `src/app/api/chaos/route.ts` — added 7 new chaos test endpoints:
+  - `classify-failure`: classifies a test error string via failure classifier
+  - `rate-limit-status`: returns restart rate limiter stats
+  - `dependency-graph`: returns dependency graph stats + DOT format
+  - `snapshot`: captures immediate runtime snapshot
+  - `snapshot-history`: returns last N snapshots
+  - `dependency-fail`: simulates dependency failure notification
+  - `dependency-recover`: simulates dependency recovery notification
+  - Updated GET /api/chaos/status with rate_limiter, failure_classifier, dependency_graph, snapshot stats
+  - Updated version from "8.6.0" to "8.9.0"
+  - Updated available_actions list with all 12 endpoints
+- Updated `src/app/api/gateway/health/route.ts`:
+  - Updated version from "8.6.0" to "8.9.0"
+  - Added v8.7-v8.9 to file header comment
+  - Added 4 new resilience fields to `platform.safety_layer`:
+    - `rate_limiter`: full stats from restart rate limiter
+    - `failure_classifier`: totalClassified + byCategory breakdown
+    - `dependency_graph`: pausedLoops + criticalFailures
+    - `snapshot`: sequence + lastCapturedAt
+  - All new modules loaded via dynamic require() with try/catch for graceful degradation
+- Added `/* eslint-disable @typescript-eslint/no-require-imports */` to all 3 modified files
+- Lint: only pre-existing errors remain (7 in unmodified files: restartRateLimiter, runtimeSnapshot, platform/services)
+
+Stage Summary:
+- Watchdog now uses 3-layer protection: rate limiter → failure classifier → circuit breaker → dependency graph
+- Chaos API exposes 12 total endpoints for testing all v8.6-v8.9 mechanisms
+- Health endpoint shows full resilience layer status including rate limiter, classifier, dependency graph, and snapshot stats
+- All dynamic imports use require() to avoid circular dependency issues at module load time
+- Graceful degradation: if any resilience module isn't loaded, operations proceed normally
+
+---
+Task ID: 4
+Agent: execution-policies
+Task: Fix Check 1 — Add Execution Policies (execution isolation)
+
+Work Log:
   - In `createExecution()`: validates policy via `ExecutionPolicyEnforcer.validatePolicy()`, stores in record
   - In `startStep()`: runs `policyEnforcer.check()` BEFORE allowing step to start — if violation → auto-fail via `handlePolicyViolation()`
   - In `completeStep()`: runs `policyEnforcer.check()` AFTER updating tokens/steps — if violation → auto-fail via `handlePolicyViolation()`
@@ -891,3 +937,34 @@ Stage Summary:
 - Runtime Observability Dashboard gives operators deep visibility into loop health, circuit states, safety layer
 - Architecture classification: Runtime Safety Layer → Core Runtime → Resources → Storage (with circuit breaker at top)
 - Rule enforced: non testé = non fiable (chaos API enables watchdog verification)
+
+---
+Task ID: 9
+Agent: Main Orchestrator
+Task: Phoenix v8.7 → v8.9 Resilience Mechanisms Implementation
+
+Work Log:
+- Read and analyzed full codebase state: v8.6 with circuit breaker, chaos API, all safety layer mechanisms confirmed functional
+- Implemented v8.7a: Restart Rate Limiter (`restartRateLimiter.ts`) — sliding window rate limiter per loop with global limit, min interval, per-loop limits
+- Implemented v8.7b: Failure Classifier (`failureClassifier.ts`) — 5 categories (TRANSIENT/RESOURCE/LOGIC/DEPENDENCY/TIMEOUT), built-in pattern matching, recovery strategies, per-category weights
+- Implemented v8.8: Runtime State Snapshot (`runtimeSnapshot.ts`) — periodic state capture (30s), ring buffer (60 snapshots), diff analysis, crash recovery support
+- Implemented v8.9: Dependency Failure Graph (`dependencyGraph.ts`) — DAG with cycle detection, auto-pause dependents on failure, health score propagation, DOT format export
+- Updated `execution/index.ts` with all new exports
+- Updated `platform/services.ts` to initialize all 4 new singletons during execution-engine init + start snapshotter
+- Updated `runtimeWatchdog.ts` with 3-layer resilience: failure classifier → rate limiter → circuit breaker → dependency graph
+- Updated `chaos/route.ts` with 7 new test endpoints (classify-failure, rate-limit-status, dependency-graph, snapshot, snapshot-history, dependency-fail, dependency-recover)
+- Updated `gateway/health/route.ts` with 4 new safety_layer fields (rate_limiter, failure_classifier, dependency_graph, snapshot)
+- Updated Runtime Observability dashboard with new sections for all 4 mechanisms + updated Architecture Stack
+- Updated footer version badge v8.6 → v8.9
+- All lint checks pass: 0 errors, 0 warnings
+- Health endpoint verified: v8.9.0 healthy, safety_layer has 8 keys
+- Chaos API verified: rate-limit-status returns 200 with correct stats
+
+Stage Summary:
+- Phoenix v8.9 is now Level 5 Resilience Runtime Engineering
+- 4 new resilience modules: RestartRateLimiter, FailureClassifier, RuntimeSnapshotter, DependencyGraph
+- Watchdog uses 4-layer protection: classifier → rate limiter → circuit breaker → dependency graph
+- 12 chaos test endpoints available (7 new) for verifying all resilience mechanisms
+- Dashboard shows 10 architecture layers: Dependency Graph, Failure Classifier, Rate Limiter, Snapshot, Circuit Breaker, Safety Layer, Core Runtime, Execution Engine, Telemetry, Gateway
+- Safety layer expanded from 4 mechanisms (v8.5) to 10 mechanisms (v8.9)
+- Total new code: ~1800 lines across 4 new modules + updates to 5 existing files

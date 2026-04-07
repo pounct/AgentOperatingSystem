@@ -9,6 +9,7 @@ import {
   Shield, Activity, Gauge, Zap, AlertTriangle,
   CheckCircle2, XCircle, Clock, RefreshCw, Cpu,
   Layers, Eye, Radio, ThermometerSun,
+  GitBranch, Timer, Brain, Camera, Network,
 } from "lucide-react";
 import type { NavSection } from "@/components/dashboard/Sidebar";
 
@@ -28,6 +29,10 @@ interface HealthData {
       watchdog: WatchdogData | null;
       admission: AdmissionData | null;
       pressure: PressureData | null;
+      rate_limiter: RateLimiterData | null;
+      failure_classifier: FailureClassifierData | null;
+      dependency_graph: DependencyGraphData | null;
+      snapshot: SnapshotData | null;
     };
     execution: ExecutionData;
   };
@@ -99,6 +104,57 @@ interface ExecutionData {
   gc: { total_sweeps: number; total_removed: number } | null;
 }
 
+// v8.7 - Restart Rate Limiter
+interface RateLimiterData {
+  totalAllowed: number;
+  totalRateLimited: number;
+  globalRateLimited: boolean;
+  globalCurrentCount: number;
+  config: {
+    maxRestartsPerWindow: number;
+    windowMs: number;
+    globalMaxRestartsPerWindow: number;
+    minRestartIntervalMs: number;
+  };
+  loops: Array<{
+    loopName: string;
+    currentCount: number;
+    rateLimited: boolean;
+    totalAllowed: number;
+    totalRateLimited: number;
+  }>;
+}
+
+// v8.7 - Failure Classifier
+interface FailureClassifierData {
+  totalClassified: number;
+  byCategory: Array<{
+    category: string;
+    count: number;
+    lastSeenAt: number;
+    lastStrategy: string | null;
+    averageRecoveryTimeMs: number;
+  }>;
+}
+
+// v8.9 - Dependency Graph
+interface DependencyGraphData {
+  totalEdges: number;
+  totalNodes: number;
+  pausedLoops: string[];
+  criticalFailures: Array<{
+    dependency: string;
+    affectedDependents: string[];
+  }>;
+}
+
+// v8.8 - Runtime Snapshot
+interface SnapshotData {
+  sequence: number;
+  lastCapturedAt: number;
+  snapshotCount: number;
+}
+
 // ── Helpers ─────────────────────────────────────────────────
 
 function priorityColor(p: string) {
@@ -166,6 +222,10 @@ export function RuntimeObservability() {
   const wd = data?.platform?.safety_layer?.watchdog;
   const adm = data?.platform?.safety_layer?.admission;
   const prs = data?.platform?.safety_layer?.pressure;
+  const rl = data?.platform?.safety_layer?.rate_limiter;
+  const fc = data?.platform?.safety_layer?.failure_classifier;
+  const dg = data?.platform?.safety_layer?.dependency_graph;
+  const snap = data?.platform?.safety_layer?.snapshot;
   const ex = data?.platform?.execution;
   const loops = data?.supervisor?.loops ?? [];
   const hasCircuitWarning = (cb?.open ?? 0) > 0 || (cb?.half_open ?? 0) > 0;
@@ -276,6 +336,114 @@ export function RuntimeObservability() {
             </div>
           </motion.div>
 
+          {/* Section 3b: v8.7-v8.9 Resilience Mechanisms */}
+          {(fc || rl || dg) && (
+            <motion.div variants={fadeUp}>
+              <div className="flex items-center gap-2 mb-3">
+                <Network className="h-4 w-4 text-muted-foreground" />
+                <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
+                  Resilience Mechanisms (v8.7–v8.9)
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {fc && (
+                  <Card>
+                    <CardHeader className="pb-2 pt-4 px-4">
+                      <CardTitle className="text-sm flex items-center gap-2">
+                        <Brain className="h-4 w-4 text-violet-500" />
+                        Failure Classifier
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="px-4 pb-4">
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className="font-mono text-lg font-bold">{fc.totalClassified}</span>
+                        <span className="text-[10px] text-muted-foreground">classifications</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {fc.byCategory.filter(c => c.count > 0).slice(0, 6).map(cat => (
+                          <div key={cat.category} className="text-center bg-muted/50 rounded px-1.5 py-1.5">
+                            <div className="text-[9px] text-muted-foreground uppercase">{cat.category.slice(0, 4)}</div>
+                            <div className="font-mono text-xs font-medium">{cat.count}</div>
+                            {cat.lastStrategy && (
+                              <div className="text-[8px] text-muted-foreground truncate">{cat.lastStrategy}</div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      {fc.totalClassified === 0 && (
+                        <div className="mt-2 text-[10px] text-muted-foreground bg-muted/50 rounded px-2 py-1">
+                          No failures classified yet
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
+                {rl && (
+                  <Card>
+                    <CardHeader className="pb-2 pt-4 px-4">
+                      <CardTitle className="text-sm flex items-center gap-2">
+                        <Timer className="h-4 w-4 text-orange-500" />
+                        Restart Rate Limiter
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="px-4 pb-4">
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                        <div className="text-muted-foreground">Allowed</div>
+                        <div className="font-mono text-right text-emerald-500">{rl.totalAllowed}</div>
+                        <div className="text-muted-foreground">Rate limited</div>
+                        <div className={`font-mono text-right ${rl.totalRateLimited > 0 ? "text-amber-500" : ""}`}>
+                          {rl.totalRateLimited}
+                        </div>
+                        <div className="text-muted-foreground">Global window</div>
+                        <div className="font-mono text-right">{rl.globalCurrentCount}/{rl.config.globalMaxRestartsPerWindow}</div>
+                        <div className="text-muted-foreground">Per-loop max</div>
+                        <div className="font-mono text-right">{rl.config.maxRestartsPerWindow}/min</div>
+                      </div>
+                      {rl.globalRateLimited && (
+                        <div className="mt-2 flex items-center gap-1.5 text-[10px] text-amber-600 bg-amber-500/5 rounded px-2 py-1">
+                          <AlertTriangle className="h-3 w-3" />
+                          Global rate limit active
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
+                {dg && (
+                  <Card>
+                    <CardHeader className="pb-2 pt-4 px-4">
+                      <CardTitle className="text-sm flex items-center gap-2">
+                        <GitBranch className="h-4 w-4 text-cyan-500" />
+                        Dependency Graph
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="px-4 pb-4">
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                        <div className="text-muted-foreground">Nodes</div>
+                        <div className="font-mono text-right">{dg.totalNodes}</div>
+                        <div className="text-muted-foreground">Edges</div>
+                        <div className="font-mono text-right">{dg.totalEdges}</div>
+                        <div className="text-muted-foreground">Paused</div>
+                        <div className={`font-mono text-right ${dg.pausedLoops.length > 0 ? "text-amber-500" : "text-emerald-500"}`}>
+                          {dg.pausedLoops.length}
+                        </div>
+                        <div className="text-muted-foreground">Critical failures</div>
+                        <div className={`font-mono text-right ${dg.criticalFailures.length > 0 ? "text-rose-500" : ""}`}>
+                          {dg.criticalFailures.length}
+                        </div>
+                      </div>
+                      {dg.pausedLoops.length > 0 && (
+                        <div className="mt-2 flex items-center gap-1.5 text-[10px] text-amber-600 bg-amber-500/5 rounded px-2 py-1">
+                          <AlertTriangle className="h-3 w-3" />
+                          Paused: {dg.pausedLoops.join(", ")}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
+              </div>
+            </motion.div>
+          )}
+
           {/* Section 4: Execution Flow */}
           {ex && (
             <motion.div variants={fadeUp}>
@@ -293,6 +461,7 @@ export function RuntimeObservability() {
                 <MiniStat label="Budgets" value={ex.budget?.active_budgets ?? 0} icon={Gauge} />
                 <MiniStat label="Journal" value={ex.journal?.total_entries ?? 0} icon={Eye} />
                 <MiniStat label="GC Sweeps" value={ex.gc?.total_sweeps ?? 0} icon={RefreshCw} />
+                <MiniStat label="Snapshots" value={snap?.snapshotCount ?? 0} icon={Camera} color="text-cyan-500" />
               </div>
             </motion.div>
           )}
@@ -546,7 +715,36 @@ function MiniStat({
 
 function ArchitectureStack({ data }: { data: HealthData }) {
   const cb = data.platform.safety_layer.circuit_breaker;
+  const dg2 = data.platform.safety_layer.dependency_graph;
+  const fc2 = data.platform.safety_layer.failure_classifier;
+  const rl2 = data.platform.safety_layer.rate_limiter;
+  const snap2 = data.platform.safety_layer.snapshot;
+
   const layers = [
+    {
+      name: "Dependency Graph",
+      status: dg2 ? (dg2.pausedLoops.length > 0 ? "DEGRADED" : "ACTIVE") : "INACTIVE",
+      detail: dg2 ? `${dg2.totalNodes} nodes, ${dg2.totalEdges} edges` : "not loaded",
+      color: dg2 ? (dg2.pausedLoops.length > 0 ? "bg-amber-500/10 border-amber-500/30 text-amber-600" : "bg-emerald-500/10 border-emerald-500/30 text-emerald-600") : "bg-slate-500/10 border-slate-500/30 text-slate-500",
+    },
+    {
+      name: "Failure Classifier",
+      status: fc2 ? "ACTIVE" : "INACTIVE",
+      detail: fc2 ? `${fc2.totalClassified} classified, ${fc2.byCategory.filter(c => c.count > 0).length} categories` : "not loaded",
+      color: fc2 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600" : "bg-slate-500/10 border-slate-500/30 text-slate-500",
+    },
+    {
+      name: "Rate Limiter",
+      status: rl2 ? (rl2.globalRateLimited ? "THROTTLED" : "ACTIVE") : "INACTIVE",
+      detail: rl2 ? `${rl2.totalAllowed} allowed, ${rl2.totalRateLimited} limited` : "not loaded",
+      color: rl2 ? (rl2.globalRateLimited ? "bg-amber-500/10 border-amber-500/30 text-amber-600" : "bg-emerald-500/10 border-emerald-500/30 text-emerald-600") : "bg-slate-500/10 border-slate-500/30 text-slate-500",
+    },
+    {
+      name: "Runtime Snapshot",
+      status: snap2 ? "ACTIVE" : "INACTIVE",
+      detail: snap2 ? `seq #${snap2.sequence}, ${snap2.snapshotCount} captured` : "not loaded",
+      color: snap2 ? "bg-sky-500/10 border-sky-500/30 text-sky-600" : "bg-slate-500/10 border-slate-500/30 text-slate-500",
+    },
     {
       name: "Circuit Breaker",
       status: cb.active ? "ACTIVE" : "INACTIVE",
@@ -556,7 +754,7 @@ function ArchitectureStack({ data }: { data: HealthData }) {
     {
       name: "Safety Layer",
       status: "ACTIVE",
-      detail: "watchdog · monitor · admission · budget · journal · pressure",
+      detail: "watchdog · monitor · admission · budget · journal · pressure · rate-limiter · classifier · dependency-graph · snapshotter",
       color: "bg-emerald-500/10 border-emerald-500/30 text-emerald-600",
     },
     {
@@ -600,7 +798,9 @@ function ArchitectureStack({ data }: { data: HealthData }) {
                     ? "bg-emerald-500"
                     : layer.status === "READY"
                       ? "bg-sky-500"
-                      : "bg-slate-400"
+                      : layer.status === "DEGRADED" || layer.status === "THROTTLED"
+                        ? "bg-amber-500"
+                        : "bg-slate-400"
                 }`} />
                 <span className="text-sm font-medium">{layer.name}</span>
               </div>

@@ -1,10 +1,12 @@
 // ============================================================
-// Phoenix v8.6 Execution Engine — Public API
+// Phoenix v8.9 Execution Engine — Public API
 //
 // Singleton initialization and re-exports for all execution
 // engine modules: store, context, engine, policies, GC, and
 // v8.5 safety layer (budget, admission, monitor, watchdog,
-// scheduler pressure, journal) + v8.6 circuit breaker.
+// scheduler pressure, journal) + v8.6 circuit breaker +
+// v8.7 restart rate limiter + failure classification +
+// v8.8 runtime snapshot + v8.9 dependency graph.
 //
 // Usage:
 //   import { getExecutionEngine, getExecutionBudget, getCircuitBreaker } from "@/lib/execution";
@@ -127,6 +129,67 @@ export type {
   LoopCircuitState,
   CircuitBreakerStats,
 } from "./circuitBreaker";
+
+// v8.7a — Restart Rate Limiter (restart pacing)
+export {
+  RestartRateLimiter,
+  initRestartRateLimiter,
+  getRestartRateLimiter,
+  DEFAULT_RATE_LIMITER_CONFIG,
+} from "./restartRateLimiter";
+export type {
+  RestartRateLimiterConfig,
+  LoopRateLimitState,
+  RestartRateLimiterStats,
+} from "./restartRateLimiter";
+
+// v8.7b — Failure Classifier (smart recovery)
+export {
+  FailureClassifier,
+  initFailureClassifier,
+  getFailureClassifier,
+  DEFAULT_CLASSIFIER_CONFIG,
+} from "./failureClassifier";
+export type {
+  FailureCategory,
+  RecoveryStrategy,
+  ClassifiedFailure,
+  CategoryStats,
+  FailureClassifierConfig,
+  FailureClassifierStats,
+} from "./failureClassifier";
+
+// v8.8 — Runtime State Snapshot (crash recovery)
+export {
+  RuntimeSnapshotter,
+  initRuntimeSnapshotter,
+  getRuntimeSnapshotter,
+  DEFAULT_SNAPSHOT_CONFIG,
+} from "./runtimeSnapshot";
+export type {
+  RuntimeSnapshot,
+  RuntimeSnapshotConfig,
+  RuntimeSnapshotStats,
+  SnapshotLoopState,
+  SnapshotExecutionState,
+  SnapshotBudgetState,
+  SnapshotPressureState,
+  SnapshotCircuitState,
+} from "./runtimeSnapshot";
+
+// v8.9 — Dependency Failure Graph (loop dependency awareness)
+export {
+  DependencyGraph,
+  initDependencyGraph,
+  getDependencyGraph,
+  DEFAULT_DEPENDENCY_GRAPH_CONFIG,
+} from "./dependencyGraph";
+export type {
+  DependencyEdge,
+  LoopDependencyState,
+  DependencyGraphStats,
+  DependencyGraphConfig,
+} from "./dependencyGraph";
 
 // Re-export platform types used by consumers
 export type {
