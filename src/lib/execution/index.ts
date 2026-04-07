@@ -1,13 +1,13 @@
 // ============================================================
-// Phoenix v8.5 Execution Engine — Public API
+// Phoenix v8.6 Execution Engine — Public API
 //
 // Singleton initialization and re-exports for all execution
 // engine modules: store, context, engine, policies, GC, and
 // v8.5 safety layer (budget, admission, monitor, watchdog,
-// scheduler pressure, journal).
+// scheduler pressure, journal) + v8.6 circuit breaker.
 //
 // Usage:
-//   import { getExecutionEngine, getExecutionBudget, getExecutionMonitor } from "@/lib/execution";
+//   import { getExecutionEngine, getExecutionBudget, getCircuitBreaker } from "@/lib/execution";
 // ============================================================
 
 export { ExecutionStore } from "./store";
@@ -113,6 +113,20 @@ export type {
   JournalConfig,
   JournalStats,
 } from "./executionJournal";
+
+// v8.6 — Circuit Breaker (restart storm prevention)
+export {
+  LoopCircuitBreaker,
+  initCircuitBreaker,
+  getCircuitBreaker,
+  DEFAULT_CIRCUIT_CONFIG,
+} from "./circuitBreaker";
+export type {
+  CircuitState,
+  CircuitBreakerConfig,
+  LoopCircuitState,
+  CircuitBreakerStats,
+} from "./circuitBreaker";
 
 // Re-export platform types used by consumers
 export type {

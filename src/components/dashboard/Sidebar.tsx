@@ -40,7 +40,8 @@ export type NavSection =
   | "playground"
   | "reliability"
   | "adaptive"
-  | "platform";
+  | "platform"
+  | "runtime-observability";
 
 interface SidebarProps {
   activeSection: NavSection;
@@ -60,6 +61,7 @@ const navGroups: {
       { id: "overview", label: "Overview", icon: LayoutDashboard },
       { id: "agent-runtime", label: "Agent Runtime", icon: Bot },
       { id: "platform", label: "Platform", icon: Boxes },
+      { id: "runtime-observability", label: "Observability", icon: Activity },
       { id: "providers", label: "Providers", icon: Server },
       { id: "models", label: "Models", icon: Cpu },
       { id: "playground", label: "API Playground", icon: Terminal },

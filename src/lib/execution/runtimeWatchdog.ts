@@ -1,5 +1,5 @@
 // ============================================================
-// Phoenix v8.5 — Runtime Watchdog
+// Phoenix v8.6 — Runtime Watchdog
 //
 // Meta-supervision layer that monitors ALL supervisor loops.
 // Detects silent failures where a bug in one loop kills it
@@ -9,6 +9,11 @@
 // Pattern: Kubernetes controller — a critical-priority loop
 // that checks every other loop's lastRunAt. If a loop hasn't
 // ticked within N×baseInterval, the watchdog restarts it.
+//
+// v8.6: Now integrates with LoopCircuitBreaker to prevent
+// cascading restart storms. Before restarting a stale loop,
+// checks circuit breaker state (CLOSED/HALF_OPEN/OPEN).
+// Records failures in the circuit breaker on each restart.
 //
 // Checks: scheduler alive? gc alive? recovery alive?
 //         telemetry alive? kernel alive? execution-monitor alive?
@@ -24,6 +29,7 @@ import {
   runtimeLog,
   type LoopPriority,
 } from "@/lib/runtime-supervisor";
+import { getCircuitBreaker } from "./circuitBreaker";
 
 // ── Types ───────────────────────────────────────────────────
 
@@ -238,26 +244,42 @@ export class RuntimeWatchdog {
         staleThisCheck++;
         this.stats.totalStaleDetected++;
 
-        runtimeLog("error", `Stale loop detected: "${loopStatus.name}" — no tick for ${Math.round(staleMs / 1000)}s (max allowed: ${Math.round(maxAllowedStaleMs / 1000)}s, priority: ${loopStatus.priority})`, {
+        // v8.6: Check circuit breaker before restarting
+        const breaker = getCircuitBreaker();
+        const circuitState = breaker?.getLoopState(loopStatus.name);
+
+        runtimeLog("error", `Stale loop detected: "${loopStatus.name}" — no tick for ${Math.round(staleMs / 1000)}s (max allowed: ${Math.round(maxAllowedStaleMs / 1000)}s, priority: ${loopStatus.priority}, circuit: ${circuitState?.state ?? "N/A"})`, {
           component: "RuntimeWatchdog",
         });
 
-        // Auto-restart if configured
+        // Auto-restart if configured AND circuit breaker allows it
         if (this.config.autoRestart) {
-          try {
-            stopLoop(loopStatus.name);
-            startLoop(loopStatus.name);
-            this.stats.totalRestarts++;
-
-            runtimeLog("warn", `Watchdog restarted stale loop "${loopStatus.name}" (total restarts: ${this.stats.totalRestarts})`, {
-              component: "RuntimeWatchdog",
-            });
-          } catch (err) {
+          if (circuitState && !breaker?.canRestart(loopStatus.name)) {
             this.stats.totalRestartFailures++;
-            const errorStr = err instanceof Error ? err.message : String(err);
-            runtimeLog("error", `Watchdog failed to restart loop "${loopStatus.name}": ${errorStr}`, {
+            runtimeLog("error", `Watchdog BLOCKED restart of "${loopStatus.name}" — circuit breaker is ${circuitState.state} (cooldown remaining: ${Math.round(circuitState.remainingCooldownMs / 1000)}s)`, {
               component: "RuntimeWatchdog",
             });
+            // Still record the failure for the circuit breaker
+            breaker?.recordFailure(loopStatus.name);
+          } else {
+            try {
+              stopLoop(loopStatus.name);
+              startLoop(loopStatus.name);
+              this.stats.totalRestarts++;
+
+              // Record failure in circuit breaker (watchdog restart = loop was failing)
+              breaker?.recordFailure(loopStatus.name);
+
+              runtimeLog("warn", `Watchdog restarted stale loop "${loopStatus.name}" (total restarts: ${this.stats.totalRestarts}, circuit: ${circuitState?.state ?? "CLOSED"})`, {
+                component: "RuntimeWatchdog",
+              });
+            } catch (err) {
+              this.stats.totalRestartFailures++;
+              const errorStr = err instanceof Error ? err.message : String(err);
+              runtimeLog("error", `Watchdog failed to restart loop "${loopStatus.name}": ${errorStr}`, {
+                component: "RuntimeWatchdog",
+              });
+            }
           }
         }
       }

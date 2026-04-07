@@ -6,6 +6,7 @@
  * v7: Agent OS status, DAG stats, scheduler info, state machine overview.
  * v8: Platform kernel, execution engine, telemetry integration.
  * v8.5: Runtime Safety Layer (budget, admission, monitor, watchdog, pressure, journal).
+ * v8.6: Circuit Breaker (restart storm prevention), Chaos API.
  */
 
 import { NextResponse } from "next/server";
@@ -33,6 +34,7 @@ import {
   getExecutionEngine, getExecutionGC, DEFAULT_EXECUTION_POLICY,
   getExecutionBudget, getAdmissionGate, getExecutionMonitor,
   getRuntimeWatchdog, getSchedulerPressure, getExecutionJournal,
+  getCircuitBreaker, initCircuitBreaker,
 } from "@/lib/execution";
 
 export const dynamic = "force-dynamic";
@@ -65,7 +67,7 @@ export async function GET() {
     return NextResponse.json({
       status: "healthy",
       provider: "phoenix-agent-platform",
-      version: "8.5.0",
+      version: "8.6.0",
       architecture: "Agent Execution Platform",
       uptime_seconds: Math.floor((Date.now() - getGatewayStartTime()) / 1000),
       providers: providers.map((p) => ({
@@ -207,7 +209,24 @@ export async function GET() {
           const watchdog = getRuntimeWatchdog()?.getStats();
           const admission = getAdmissionGate()?.getStats();
           const pressure = getSchedulerPressure()?.getStats();
+          const breaker = getCircuitBreaker() ?? initCircuitBreaker();
+          const circuitStats = breaker.getStats();
           return {
+            circuit_breaker: {
+              active: true,
+              monitored: circuitStats.monitoredCount,
+              open: circuitStats.openCount,
+              half_open: circuitStats.halfOpenCount,
+              closed: circuitStats.closedCount,
+              loops: circuitStats.loops.map((l) => ({
+                name: l.loopName,
+                state: l.state,
+                failure_count: l.currentFailureCount,
+                remaining_cooldown_ms: l.remainingCooldownMs,
+                total_opens: l.totalOpenCount,
+                total_closes: l.totalCloseCount,
+              })),
+            },
             watchdog: watchdog ? {
               active: watchdog.selfRunning,
               total_checks: watchdog.totalChecks,

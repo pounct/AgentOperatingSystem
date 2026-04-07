@@ -22,6 +22,7 @@
 import { runtimeLog } from "@/lib/runtime-supervisor";
 import { getKernel, initKernel } from "@/lib/kernel";
 import { getPlatformServices } from "./services";
+import { initCircuitBreaker } from "@/lib/execution/circuitBreaker";
 
 const PLATFORM_INIT_KEY = "__phoenixPlatformInit";
 
@@ -45,7 +46,7 @@ export async function ensurePlatformInitialized(): Promise<void> {
 
     g[PLATFORM_INIT_KEY] = true;
 
-    runtimeLog("info", `Phoenix v8 Platform initialized — ${services.length} services running`, {
+    runtimeLog("info", `Phoenix v8.6 Platform initialized — ${services.length} services running`, {
       component: "Platform",
     });
   } catch (err) {

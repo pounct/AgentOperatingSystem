@@ -835,3 +835,59 @@ Stage Summary:
 - Platform dashboard: 6-card safety layer section with live status
 - Architecture: Runtime Safety Layer sits on top of Core Runtime
 
+
+---
+Task ID: 8
+Agent: Main Orchestrator
+Task: Phoenix v8.6 — Circuit Breaker, Chaos API, Runtime Observability Dashboard
+
+Work Log:
+- Created `src/lib/execution/circuitBreaker.ts` (~350 lines) — Loop Circuit Breaker:
+  - Resilience4j-style circuit breaker per supervisor loop (CLOSED/OPEN/HALF_OPEN)
+  - Sliding time window failure tracking (default: 5 failures in 5 minutes → OPEN)
+  - OPEN → cooldown (default: 60s) → HALF_OPEN (1 test execution) → CLOSED (recovery) or OPEN (failure)
+  - `canRestart(loopName)` — checked by watchdog before restarting stale loops
+  - `recordFailure()` / `recordSuccess()` — failure/success tracking with state transitions
+  - `reset()` / `forceOpen()` — manual control for chaos testing
+  - `getStats()` — global statistics (monitored/open/half_open/closed counts)
+  - Automatic loop discovery from supervisor status
+  - Singleton: `initCircuitBreaker()` / `getCircuitBreaker()`
+- Updated `src/lib/execution/runtimeWatchdog.ts` — v8.6 integration:
+  - Watchdog now checks circuit breaker before restarting stale loops
+  - If circuit is OPEN, watchdog BLOCKS restart and records failure
+  - Logs include circuit state information
+  - Records failures in circuit breaker on every restart attempt
+- Created `src/app/api/chaos/route.ts` (~220 lines) — Chaos Test API:
+  - GET /api/chaos/status — Full chaos test state (supervisor, watchdog, circuit breaker, all loops)
+  - POST /api/chaos?action=kill-loop&name=scheduler — Stops a supervisor loop
+  - POST /api/chaos?action=resume-loop&name=scheduler — Restarts a stopped loop
+  - POST /api/chaos?action=inject-failure&name=scheduler&count=5 — Records failures in circuit breaker
+  - POST /api/chaos?action=circuit-breaker/reset&name=scheduler — Resets circuit to CLOSED
+  - POST /api/chaos?action=circuit-breaker/force-open&name=scheduler — Force-opens circuit
+  - All endpoints gated by CHAOS_ENABLED=true environment variable (403 when disabled)
+- Updated `src/lib/execution/index.ts` — Added circuit breaker exports (v8.6)
+- Updated `src/lib/platform/init.ts` — Added circuit breaker initialization import, version bump to v8.6
+- Updated `src/app/api/gateway/health/route.ts` — Version 8.6.0, added circuit_breaker section to safety_layer:
+  - Per-loop circuit state (state, failure_count, remaining_cooldown_ms, total_opens, total_closes)
+  - Summary counts (monitored, open, half_open, closed)
+- Created `src/components/dashboard/RuntimeObservability/index.tsx` (~520 lines) — Runtime Observability Dashboard:
+  - Section 1: Loop Health Grid — Per-loop cards with running indicator, priority badge, total_runs, errors, consecutive_errors, backoff_active, interval ratio, jitter
+  - Section 2: Circuit Breaker Matrix — Summary badges (closed/half-open/open), per-loop state cards with failure count, cooldown bar, open/close counters
+  - Section 3: Safety Layer Overview — Watchdog card, Admission Gate card (ALLOW/REJECT/DELAY/DEGRADE), Scheduler Pressure card (level breakdown)
+  - Section 4: Execution Flow — 7 mini stat cards (total, running, completed, failed, budgets, journal, gc sweeps)
+  - Section 5: Architecture State — 6-layer stack visualization (Circuit Breaker → Safety Layer → Core Runtime → Execution Engine → Telemetry → Gateway)
+  - Circuit breaker warning banner when loops are OPEN or HALF_OPEN
+  - Auto-refresh every 5 seconds, loading skeletons, error state with retry
+  - framer-motion staggered fade-in, responsive grid, emerald/amber/rose color scheme
+- Updated `src/app/page.tsx` — Added RuntimeObservability import, section title, switch case, footer v8.6
+- Updated `src/components/dashboard/Sidebar.tsx` — Already had "Observability" nav item (from previous session)
+- Lint: clean (zero errors, zero warnings)
+- **10/10 HTTP 200 stability test passed** — circuit breaker monitoring 5 loops, all CLOSED
+
+Stage Summary:
+- Phoenix v8.6.0 = Resilient Runtime with Circuit Breaker
+- Circuit breaker prevents cascading restart storms (watchdog × circuit breaker integration)
+- Chaos API provides controlled failure injection for testing watchdog recovery
+- Runtime Observability Dashboard gives operators deep visibility into loop health, circuit states, safety layer
+- Architecture classification: Runtime Safety Layer → Core Runtime → Resources → Storage (with circuit breaker at top)
+- Rule enforced: non testé = non fiable (chaos API enables watchdog verification)

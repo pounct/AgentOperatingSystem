@@ -19,6 +19,7 @@ import { ApiPlayground } from "@/components/dashboard/ApiPlayground";
 import { ResilienceEngine } from "@/components/dashboard/ResilienceEngine";
 import { AgentRuntime } from "@/components/dashboard/AgentRuntime";
 import { PlatformView } from "@/components/dashboard/PlatformView";
+import { RuntimeObservability } from "@/components/dashboard/RuntimeObservability";
 import { Button } from "@/components/ui/button";
 import { DEMO_API_KEYS } from "@/lib/phoenix-api";
 import { Moon, Sun, Key, Github, ExternalLink, Menu } from "lucide-react";
@@ -43,6 +44,7 @@ const sectionTitles: Record<NavSection, string> = {
   resilience: "Resilience Engine",
   playground: "API Playground",
   platform: "Platform",
+  "runtime-observability": "Runtime Observability",
 };
 
 const pageVariants = {
@@ -113,6 +115,8 @@ export default function Dashboard() {
         return <ApiPlayground />;
       case "platform":
         return <PlatformView />;
+      case "runtime-observability":
+        return <RuntimeObservability />;
       default:
         return <Overview apiKey={apiKey} />;
     }
@@ -242,7 +246,7 @@ export default function Dashboard() {
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="font-medium">Phoenix Agent OS</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
-                <span>v8.0</span>
+                <span>v8.6</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
                 <span>Agent Execution Platform</span>
               </div>
