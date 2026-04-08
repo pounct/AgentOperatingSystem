@@ -968,3 +968,57 @@ Stage Summary:
 - Dashboard shows 10 architecture layers: Dependency Graph, Failure Classifier, Rate Limiter, Snapshot, Circuit Breaker, Safety Layer, Core Runtime, Execution Engine, Telemetry, Gateway
 - Safety layer expanded from 4 mechanisms (v8.5) to 10 mechanisms (v8.9)
 - Total new code: ~1800 lines across 4 new modules + updates to 5 existing files
+
+---
+Task ID: v9-1
+Agent: Main Orchestrator
+Task: Phoenix v9 Brain Architecture — Contracts, Registry, DefaultBrain, Migration Adapter
+
+Work Log:
+- Created src/lib/contracts/agentBrain.ts (~290 lines) — Core brain contract
+  - AgentBrain interface: plan(), decide(), reflect() — pure cognitive functions
+  - Decision types: ExecuteStepDecision, CompleteDecision, FailDecision, WaitDecision, DelegateDecision, RevisePlanDecision
+  - ExecutionStateView: read-only state projection for brain to read (goal, steps, memory, reflections)
+  - BrainPlan, BrainPlanStep, BrainStepAction types
+  - BrainReflection type with quality assessment
+  - Goal and GoalConstraint types
+  - BrainCapabilities optional introspection interface
+- Created src/lib/contracts/brainExecutionBridge.ts (~180 lines) — Bridge contracts
+  - BrainInvocation (PlanInvocation, DecideInvocation, ReflectInvocation)
+  - BrainInvocationResult (PlanResult, DecisionResult, ReflectionResult)
+  - BrainBinding (brain instance + execution + metrics)
+  - BrainSwitchEvent (hot-swap tracking)
+  - BrainAwareExecutionRequest (API request with brain type)
+- Created src/lib/contracts/index.ts — Barrel export for all contract types
+- Created src/lib/agent/brainRegistry.ts (~200 lines) — Brain Registry (DI root)
+  - BrainRegistry class: register(), get(), has(), tryGet(), unregister()
+  - Invocation tracking: recordInvocation(), getStats()
+  - Singleton: initBrainRegistry() / getBrainRegistry()
+- Created src/lib/agent/brains/defaultBrain.ts (~180 lines) — Default Brain implementation
+  - plan(): creates single-step LLM call plan from goal
+  - decide(): finds next pending step, completes when done, fails when all steps failed
+  - reflect(): assesses quality (satisfactory/insufficient/error), suggests retry/continue/abort
+- Created src/lib/platform/brainService.ts (~90 lines) — Kernel service (DI point)
+  - PlatformService definition for "brain-registry" (priority 2, depends on supervisor)
+  - Registers DefaultBrain at init
+  - Health status with brain type list and invocation stats
+- Created src/lib/migration/agentSessionAdapter.ts (~260 lines) — v8.9→v9 bridge
+  - sessionToStateView(): converts AgentSession to ExecutionStateView
+  - sessionPlanToBrainPlan(): converts AgentPlan to BrainPlan
+  - executionRecordToStateView(): converts ExecutionRecord to ExecutionStateView
+  - mapReflectionAction(): maps v8.9 "escalate" to v9 "abort"
+- Updated src/lib/platform/services.ts — Added brain-registry as 7th service
+  - Dependency order: supervisor → telemetry → brain-registry → execution-engine → ...
+  - Now 7 services total (was 6)
+- Fixed 3 TypeScript errors in new files
+- Prisma generate fix (moved stale .config file)
+- Lint: clean (zero errors, zero warnings)
+
+Stage Summary:
+- Phoenix v9 Brain Architecture skeleton is LIVE
+- 7 services running: supervisor, telemetry, brain-registry, execution-engine, gateway, agent-runtime, scheduler
+- Kernel log confirms: "Brain service initialized — 1 brains registered: [default]"
+- Health endpoint returns 7 services (was 6)
+- Zero breaking changes — all v8.9 functionality preserved
+- Next step: Wire ExecutionEngine.tick() to call brain.decide() via BrainRegistry
+

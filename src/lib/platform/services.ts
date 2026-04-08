@@ -1,17 +1,18 @@
 // ============================================================
-// Phoenix v8.9 Platform — Service Definitions
+// Phoenix v9 Platform — Service Definitions
 //
 // Defines all platform services as PlatformService instances
 // that can be registered with the kernel.
 //
 // Service dependency order:
-//   supervisor → telemetry → execution-engine → agent-runtime → scheduler
+//   supervisor → telemetry → brain-registry → execution-engine → agent-runtime → scheduler
 //
 // v8.5: Safety layer (budget, admission, monitor, watchdog, pressure, journal)
 // v8.6: Circuit breaker (restart storm prevention)
 // v8.7: Restart rate limiter + failure classification (smart recovery)
 // v8.8: Runtime state snapshot (crash recovery)
 // v8.9: Dependency failure graph (loop dependency awareness)
+// v9:   Brain registry + AgentBrain contract (cognitive layer)
 // ============================================================
 
 import type {
@@ -38,6 +39,7 @@ import { initRestartRateLimiter } from "@/lib/execution/restartRateLimiter";
 import { initFailureClassifier } from "@/lib/execution/failureClassifier";
 import { initRuntimeSnapshotter, getRuntimeSnapshotter } from "@/lib/execution/runtimeSnapshot";
 import { initDependencyGraph } from "@/lib/execution/dependencyGraph";
+import { getBrainService } from "@/lib/platform/brainService";
 
 // ── Service: Runtime Supervisor ─────────────────────────────
 
@@ -296,6 +298,7 @@ export function getPlatformServices(): PlatformService[] {
   return [
     supervisorService,
     telemetryService,
+    getBrainService(),
     executionEngineService,
     agentRuntimeService,
     schedulerService,
