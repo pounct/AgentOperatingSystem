@@ -1,5 +1,5 @@
 // ============================================================
-// Phoenix v9 Execution Engine — Public API
+// Phoenix v9.5 Execution Engine — Public API
 //
 // Singleton initialization and re-exports for all execution
 // engine modules: store, context, engine, policies, GC, and
@@ -7,7 +7,8 @@
 // scheduler pressure, journal) + v8.6 circuit breaker +
 // v8.7 restart rate limiter + failure classification +
 // v8.8 runtime snapshot + v8.9 dependency graph +
-// v9 Brain Invoker (brain-aware execution layer).
+// v9 Brain Invoker (brain-aware execution layer) +
+// v9.5 Execution Pipeline (phases: planning, decision, reflection).
 //
 // Usage:
 //   import { getExecutionEngine, getExecutionBudget, getCircuitBreaker, getBrainInvoker } from "@/lib/execution";
@@ -204,6 +205,31 @@ export type {
   BrainInvokerStats,
   BrainInvokeOutcome,
 } from "./brainInvoker";
+
+// v9.5 — Execution Pipeline (phase-based execution)
+export { ExecutionPipeline } from "./pipeline";
+export { ExecutionCycle } from "./cycle";
+export type { ExecutionPhase, PhaseContext, PhaseResult } from "./pipeline";
+
+// v9.5 — Execution Phases (stateless phase services)
+export {
+  PlanningPhase,
+  DecisionPhase,
+  ReflectionPhase,
+  StepPhase,
+} from "./phases";
+
+// Engine Bridge (shared infrastructure for phases)
+export {
+  beat,
+  stopBeat,
+  journal as engineJournal,
+  consumeBudgetTokens,
+  consumeBudgetSteps,
+  emitEvent as engineEmitEvent,
+  loadTelemetry,
+  loadSafetyLayer,
+} from "./engineBridge";
 
 // Re-export platform types used by consumers
 export type {

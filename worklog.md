@@ -1069,3 +1069,35 @@ Stage Summary:
 - 2 brains registered: DefaultBrain (single-step), PlannerBrain (multi-step with 5 patterns)
 - Key files created: brainInvoker.ts (~480 lines), plannerBrain.ts (~290 lines)
 - Key files modified: agentBrain.ts, engine.ts (+~400 lines), types.ts, 4 barrel exports, brainService.ts
+
+---
+Task ID: 1
+Agent: Main Orchestrator
+Task: Phoenix v9.5 — Execution Pipeline Architecture (Phase Pipeline Pattern)
+
+Work Log:
+- Audited ExecutionEngine: 1,485 lines (danger zone: 800 line limit). brainPlan/brainDecide/brainReflect/findReadySteps identified as extraction targets.
+- Created `src/lib/execution/engineBridge.ts` (169 lines) — Extracted telemetry bridge (loadTelemetry, emitEvent) and safety layer bridge (beat, stopBeat, journal, consumeBudgetTokens, consumeBudgetSteps) from engine.ts. Shared infrastructure for both engine and phases.
+- Created `src/lib/execution/cycle.ts` (127 lines) — ExecutionCycle shared state bag. Phases receive ONE ExecutionCycle (not individual arguments). Contains: executionId, record, brainType, invoker, stateView, plan, reflections, lastStep, handledBy. Short-lived per tick, no persistence.
+- Created `src/lib/execution/pipeline.ts` (248 lines) — ExecutionPhase interface + ExecutionPipeline class. Phase contract: `run(cycle, ctx) → PhaseResult`. Pipeline iterates phases, stops on `handled: true`. PhaseContext provides engine operations via DI. Pipeline error isolation: phase failures logged, never crash pipeline.
+- Created `src/lib/execution/phases/stepPhase.ts` (54 lines) — StepPhase: pure dependency resolver. findReadySteps() returns steps whose deps are all completed.
+- Created `src/lib/execution/phases/planningPhase.ts` (119 lines) — PlanningPhase: implements ExecutionPhase. Runs first. If no plan → invoke brain.plan() via BrainInvoker → create steps → mark ready steps. Returns { handled: false } if plan exists.
+- Created `src/lib/execution/phases/reflectionPhase.ts` (159 lines) — ReflectionPhase: implements ExecutionPhase. If last step unreflected → invoke brain.reflect() → apply action (continue/retry/alternative/revise_plan/abort). Returns { handled: false } on "continue" to let DecisionPhase run.
+- Created `src/lib/execution/phases/decisionPhase.ts` (153 lines) — DecisionPhase: implements ExecutionPhase. Last phase. Invoke brain.decide() → apply decision (execute_step/complete/fail/wait/delegate/revise_plan).
+- Created `src/lib/execution/phases/index.ts` (23 lines) — Barrel exports for all phases.
+- Refactored `src/lib/execution/engine.ts` from 1,485 → 838 lines (-44%). brainTick() is now ~25 lines: create cycle → pipeline.run(cycle). All brain-phase logic extracted to phases. Constructor registers default phases: Planning → Reflection → Decision.
+- Updated `src/lib/execution/index.ts` — Added ExecutionPipeline, ExecutionCycle, ExecutionPhase exports. Renamed module exports to phase exports (PlanningPhase, DecisionPhase, ReflectionPhase, StepPhase).
+- Deleted `src/lib/execution/modules/` directory (old module structure).
+- Lint: clean (zero errors, zero warnings).
+
+Stage Summary:
+- Phoenix v9.5 = Phase Pipeline Architecture
+- ExecutionEngine brainTick() = pipeline.run(cycle) — 25 lines
+- engine.ts reduced from 1,485 → 838 lines (-44%, still needs step mgmt extraction)
+- Phase Pipeline Pattern: ordered phases, first-match wins, error-isolated
+- ExecutionCycle: shared state bag (no argument explosion)
+- PhaseContext: DI for engine operations (no circular imports)
+- 3 phases registered: PlanningPhase → ReflectionPhase → DecisionPhase
+- v10 test PASSED: DelegationPhase can be added via engine.getPipeline().register(new DelegationPhase()) — zero engine modifications needed
+- Naming: phases (not brain-modules) — stable even if brain disappears
+- New features = new phases. Never modify engine for new behavior.
