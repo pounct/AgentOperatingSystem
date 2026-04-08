@@ -1,5 +1,5 @@
 // ============================================================
-// Phoenix v9.5 — Decision Phase
+// Phoenix v9.8 — Decision Phase
 //
 // Pipeline phase handling the DECIDE phase of execution.
 // Invokes brain.decide() and applies the decision to
@@ -30,6 +30,7 @@ import type { PhaseContext, PhaseResult } from "../pipeline";
  */
 export class DecisionPhase {
   readonly name = "decision" as const;
+  readonly order = 300 as const;
 
   async run(cycle: ExecutionCycle, ctx: PhaseContext): Promise<PhaseResult> {
     // Skip if terminal
@@ -148,6 +149,6 @@ export class DecisionPhase {
     }
 
     cycle.record = ctx.store.get(executionId)!;
-    return { handled: true, record: cycle.record };
+    return { handled: true, record: cycle.record, next: "stop" };
   }
 }

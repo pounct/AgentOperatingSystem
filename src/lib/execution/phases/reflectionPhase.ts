@@ -1,5 +1,5 @@
 // ============================================================
-// Phoenix v9.5 — Reflection Phase
+// Phoenix v9.8 — Reflection Phase
 //
 // Pipeline phase handling the REFLECT phase of execution.
 // Invokes brain.reflect() on completed/failed steps and
@@ -34,6 +34,7 @@ import type { PhaseContext, PhaseResult } from "../pipeline";
  */
 export class ReflectionPhase {
   readonly name = "reflection" as const;
+  readonly order = 200 as const;
 
   async run(cycle: ExecutionCycle, ctx: PhaseContext): Promise<PhaseResult> {
     // Skip if terminal
@@ -95,7 +96,7 @@ export class ReflectionPhase {
           component: "ReflectionPhase",
           stepId: lastStep.id,
         });
-        // Continue → let decision phase handle next
+        // Continue → pipeline proceeds to next phase (handled: false)
         return { handled: false };
       }
 
@@ -113,7 +114,7 @@ export class ReflectionPhase {
           completedAt: null,
         });
         cycle.record = ctx.store.get(executionId)!;
-        return { handled: true, record: cycle.record };
+        return { handled: true, record: cycle.record, next: "stop" };
       }
 
       case "alternative": {
@@ -128,7 +129,7 @@ export class ReflectionPhase {
           completedAt: null,
         });
         cycle.record = ctx.store.get(executionId)!;
-        return { handled: true, record: cycle.record };
+        return { handled: true, record: cycle.record, next: "stop" };
       }
 
       case "revise_plan": {
@@ -139,7 +140,7 @@ export class ReflectionPhase {
         ctx.store.update(executionId, { brainPlan: null });
         cycle.record = ctx.store.get(executionId)!;
         cycle.plan = null; // Clear cached plan
-        return { handled: true, record: cycle.record };
+        return { handled: true, record: cycle.record, next: "stop" };
       }
 
       case "abort": {
@@ -152,7 +153,7 @@ export class ReflectionPhase {
           `Aborted after reflection: quality ${reflection.quality}, issues: ${reflection.issues.join(", ")}`
         );
         cycle.record = ctx.store.get(executionId)!;
-        return { handled: true, record: cycle.record };
+        return { handled: true, record: cycle.record, next: "stop" };
       }
     }
   }

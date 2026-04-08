@@ -1,5 +1,5 @@
 // ============================================================
-// Phoenix v9.5 — Step Phase
+// Phoenix v9.8 — Step Phase
 //
 // Stateless phase that resolves which execution steps are
 // ready to run based on dependency analysis.

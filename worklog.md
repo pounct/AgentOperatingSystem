@@ -1101,3 +1101,24 @@ Stage Summary:
 - v10 test PASSED: DelegationPhase can be added via engine.getPipeline().register(new DelegationPhase()) — zero engine modifications needed
 - Naming: phases (not brain-modules) — stable even if brain disappears
 - New features = new phases. Never modify engine for new behavior.
+---
+Task ID: 1
+Agent: Main Orchestrator
+Task: Phoenix v9.6 → v9.8 — Pipeline formalization (ordering + flow control + hooks)
+
+Work Log:
+- v9.6 — Phase ordering: Added `order: number` to ExecutionPhase interface. Pipeline sorts phases by order before each run (cache invalidated on register). Phases: PlanningPhase(100), ReflectionPhase(200), DecisionPhase(300). Suggested ranges: Safety/Budget 0–49, Planning 100–149, Recovery 150–199, Reflection 200–249, Decision 300–349, Delegation 400–449, Post-processing 500+.
+- v9.7 — PhaseResult richer contract: Added `PhaseNextAction` type (`"continue" | "stop" | "repeat" | "jump"`) and `jumpTo?: string` field to `handled: true` variant. Pipeline now evaluates `next` flow control: stop (default, current behavior), continue (pipeline proceeds), repeat (re-run same phase, max 3 safety guard), jump (skip to named phase). Updated all 3 phases to return explicit `next: "stop"`.
+- v9.8 — Phase hooks: Added `PhaseHook` interface with `beforePhase?` and `afterPhase?` lifecycle callbacks. Pipeline runs `dispatchBefore(phase, cycle)` and `dispatchAfter(phase, cycle, result, durationMs)` for every phase. Hook errors are caught and logged but never crash the pipeline. Pipeline exposes `addHook(hook)`, `removeHook(name)`, `getHooks()`. Hook contract: must NOT modify cycle or context.
+- Updated all 3 phases: added `readonly order` field, updated `PhaseResult` returns with explicit `next` control.
+- Updated barrel exports: added `PhaseNextAction` and `PhaseHook` type exports.
+- Updated version references: pipeline.ts, engine.ts, phases, index.ts all → v9.8.
+- Lint: clean (zero errors, zero warnings).
+
+Stage Summary:
+- ExecutionPipeline is now the formalized heart of Phoenix (as prescribed)
+- Phase ordering prevents registration-order bugs (phases sorted by explicit `order` before run)
+- Flow control enables continue/repeat/jump patterns without modifying pipeline logic
+- Phase hooks enable cross-cutting concerns (telemetry, tracing, debugging, shadow execution) without touching phases
+- All changes are backward-compatible: existing phases work with default `next: "stop"` behavior
+- Pipeline = cœur de Phoenix. The 15% remaining is now closer to 5%.

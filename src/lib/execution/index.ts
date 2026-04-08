@@ -206,12 +206,12 @@ export type {
   BrainInvokeOutcome,
 } from "./brainInvoker";
 
-// v9.5 — Execution Pipeline (phase-based execution)
+// v9.8 — Execution Pipeline (phase-based execution with ordering + hooks + flow control)
 export { ExecutionPipeline } from "./pipeline";
 export { ExecutionCycle } from "./cycle";
-export type { ExecutionPhase, PhaseContext, PhaseResult } from "./pipeline";
+export type { ExecutionPhase, PhaseContext, PhaseResult, PhaseNextAction, PhaseHook } from "./pipeline";
 
-// v9.5 — Execution Phases (stateless phase services)
+// v9.8 — Execution Phases (stateless phase services)
 export {
   PlanningPhase,
   DecisionPhase,

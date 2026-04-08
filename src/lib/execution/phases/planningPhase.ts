@@ -1,5 +1,5 @@
 // ============================================================
-// Phoenix v9.5 — Planning Phase
+// Phoenix v9.8 — Planning Phase
 //
 // Pipeline phase handling the PLAN phase of execution.
 // Invokes brain.plan() and materializes the result into
@@ -37,6 +37,7 @@ const stepPhase = new StepPhase();
  */
 export class PlanningPhase {
   readonly name = "planning" as const;
+  readonly order = 100 as const;
 
   async run(cycle: ExecutionCycle, ctx: PhaseContext): Promise<PhaseResult> {
     // Skip if terminal
@@ -114,6 +115,6 @@ export class PlanningPhase {
       cycle.record = ctx.store.get(executionId)!;
     }
 
-    return { handled: true, record: cycle.record };
+    return { handled: true, record: cycle.record, next: "stop" };
   }
 }

@@ -1,5 +1,5 @@
 // ============================================================
-// Phoenix v9.5 — Execution Engine (Pipeline Runner)
+// Phoenix v9.8 — Execution Engine (Pipeline Runner)
 //
 // The ExecutionEngine is now a THIN PIPELINE RUNNER.
 // All brain-driven logic is delegated to ExecutionPhases
@@ -38,7 +38,7 @@ import { createExecutionContext } from "./context";
 import { runtimeLog } from "@/lib/runtime-supervisor";
 import type { JournalEntryType } from "./executionJournal";
 
-// v9.5 — Pipeline architecture
+// v9.8 — Pipeline architecture
 import { ExecutionPipeline } from "./pipeline";
 import type { PhaseContext } from "./pipeline";
 import { ExecutionCycle } from "./cycle";
@@ -46,7 +46,7 @@ import { PlanningPhase } from "./phases/planningPhase";
 import { ReflectionPhase } from "./phases/reflectionPhase";
 import { DecisionPhase } from "./phases/decisionPhase";
 
-// v9.5 — Engine Bridge (shared infrastructure)
+// v9.8 — Engine Bridge (shared infrastructure)
 import {
   beat,
   stopBeat,
@@ -83,7 +83,7 @@ const ENGINE_KEY = "__phoenixExecutionEngine";
 /**
  * ExecutionEngine — thin pipeline runner.
  *
- * v9.5: The engine's brainTick() is now just:
+ * v9.8: The engine's brainTick() is now just:
  *   pipeline.run(cycle)
  *
  * All execution phase logic lives in phases/.
@@ -665,7 +665,7 @@ export class ExecutionEngine {
   /**
    * Brain Tick — create cycle and run pipeline.
    *
-   * v9.5: This is the thinnest it can be.
+   * v9.8: This is the thinnest it can be.
    *   1. Get execution record
    *   2. Create ExecutionCycle
    *   3. Build stateView + invoker
@@ -822,7 +822,7 @@ export function initExecutionEngine(): ExecutionEngine {
   const g = globalThis as unknown as Record<string, unknown>;
   if (!g[ENGINE_KEY]) {
     g[ENGINE_KEY] = new ExecutionEngine();
-    runtimeLog("info", "Phoenix Execution Engine initialized (v9.5 pipeline)", {
+    runtimeLog("info", "Phoenix Execution Engine initialized (v9.8 pipeline)", {
       component: "ExecutionEngine",
     });
   }
