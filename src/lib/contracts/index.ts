@@ -26,6 +26,8 @@ export type {
   RevisePlanDecision,
   BrainReflection,
   ExecutionStateView,
+  ReadonlyExecutionView,
+  DeepReadonly,
   BrainCapabilities,
 } from "./agentBrain";
 

@@ -66,6 +66,14 @@ export {
   AgentScheduler, getScheduler, initScheduler,
 } from "./agent-scheduler";
 
+// v9 — Brain Layer (cognitive function management)
+export {
+  BrainRegistry, initBrainRegistry, getBrainRegistry,
+} from "./brainRegistry";
+
+export { DefaultBrain } from "./brains/defaultBrain";
+export { PlannerBrain } from "./brains/plannerBrain";
+
 export type {
   // v6 core types
   AgentSession, AgentSessionStatus, AgentPlan, AgentStep,

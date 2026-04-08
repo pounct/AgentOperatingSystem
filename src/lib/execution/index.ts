@@ -1,15 +1,16 @@
 // ============================================================
-// Phoenix v8.9 Execution Engine — Public API
+// Phoenix v9 Execution Engine — Public API
 //
 // Singleton initialization and re-exports for all execution
 // engine modules: store, context, engine, policies, GC, and
 // v8.5 safety layer (budget, admission, monitor, watchdog,
 // scheduler pressure, journal) + v8.6 circuit breaker +
 // v8.7 restart rate limiter + failure classification +
-// v8.8 runtime snapshot + v8.9 dependency graph.
+// v8.8 runtime snapshot + v8.9 dependency graph +
+// v9 Brain Invoker (brain-aware execution layer).
 //
 // Usage:
-//   import { getExecutionEngine, getExecutionBudget, getCircuitBreaker } from "@/lib/execution";
+//   import { getExecutionEngine, getExecutionBudget, getCircuitBreaker, getBrainInvoker } from "@/lib/execution";
 // ============================================================
 
 export { ExecutionStore } from "./store";
@@ -190,6 +191,19 @@ export type {
   DependencyGraphStats,
   DependencyGraphConfig,
 } from "./dependencyGraph";
+
+// v9 — Brain Invoker (indirection layer: Engine → Invoker → Registry → Brain)
+export {
+  BrainInvoker,
+  initBrainInvoker,
+  getBrainInvoker,
+  DEFAULT_BRAIN_INVOKER_CONFIG,
+} from "./brainInvoker";
+export type {
+  BrainInvokerConfig,
+  BrainInvokerStats,
+  BrainInvokeOutcome,
+} from "./brainInvoker";
 
 // Re-export platform types used by consumers
 export type {

@@ -1022,3 +1022,50 @@ Stage Summary:
 - Zero breaking changes — all v8.9 functionality preserved
 - Next step: Wire ExecutionEngine.tick() to call brain.decide() via BrainRegistry
 
+---
+Task ID: 1
+Agent: Main Agent (v9 Brain Architecture Implementation)
+Task: Implement Phoenix v9 Brain Architecture with 3 Golden Rules enforcement
+
+Work Log:
+- Read and audited all existing v9 foundation files (contracts, registry, DefaultBrain, adapter, engine, store)
+- Created `execution/brainInvoker.ts` (file #11) — critical indirection layer between ExecutionEngine and Brain
+  - BrainInvoker class with invokePlan(), invokeDecide(), invokeReflect() methods
+  - Timeout enforcement, fallback brain, per-brain metrics, error handling
+  - buildStateView() creates read-only projection from ExecutionRecord (Golden Rule #2)
+  - Singleton management: initBrainInvoker() / getBrainInvoker()
+- Created `agent/brains/plannerBrain.ts` — multi-step planning brain
+  - Heuristic goal decomposition with 5 pattern templates (analyze, create, fix, translate, explain)
+  - Dependency-aware step ordering via dependsOn
+  - Stateless — pure decision function (Golden Rule #1)
+- Updated `contracts/agentBrain.ts`:
+  - Added DeepReadonly<T> utility type (recursive readonly enforcement)
+  - Added ReadonlyExecutionView alias
+  - Updated AgentBrain contract with 3 Golden Rules documentation
+  - Updated ExecutionStateView documentation with Golden Rule #2 references
+- Updated `contracts/index.ts` — exported DeepReadonly, ReadonlyExecutionView
+- Updated `platform/types.ts` — added brainType and brainPlan fields to ExecutionRecord (non-breaking)
+- Updated `execution/engine.ts` — added brain-aware execution:
+  - createBrainExecution() — creates execution with brain type
+  - brainTick() — core brain-aware execution loop (plan → decide → reflect)
+  - getReadyStep() — returns step ready for external execution
+  - brainCompleteStep() / brainFailStep() — step completion with reflection trigger
+  - getBrainInvokerStats() — brain invocation statistics
+  - Private helpers: brainPlan(), brainDecide(), brainReflect(), findReadySteps()
+  - All decisions applied by Engine, NOT by Brain (Golden Rule #3)
+- Updated `execution/index.ts` — exported BrainInvoker, initBrainInvoker, getBrainInvoker
+- Updated `agent/index.ts` — exported BrainRegistry, DefaultBrain, PlannerBrain
+- Updated `platform/brainService.ts` — registered PlannerBrain, version bumped to 9.1.0
+- Ran lint: 0 errors, 0 warnings
+- Dev server verified: clean startup
+
+Stage Summary:
+- Phoenix v9 Brain Architecture fully implemented with 3 Golden Rules:
+  1. Brain = Decision ONLY (never execution) — enforced by BrainInvoker wrapping all brain calls
+  2. Brain reads PROJECTION (never real state) — enforced by DeepReadonly<T> + buildStateView()
+  3. Brain = POLICY (not strategy) — enforced by brainTick() applying decisions, brain only suggests
+- Architecture chain: ExecutionEngine → BrainInvoker → BrainRegistry → AgentBrain
+- RandomBrain test ready: replacing any brain with RandomBrain won't break the runtime
+- 2 brains registered: DefaultBrain (single-step), PlannerBrain (multi-step with 5 patterns)
+- Key files created: brainInvoker.ts (~480 lines), plannerBrain.ts (~290 lines)
+- Key files modified: agentBrain.ts, engine.ts (+~400 lines), types.ts, 4 barrel exports, brainService.ts

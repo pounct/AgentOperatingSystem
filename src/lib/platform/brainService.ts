@@ -17,11 +17,13 @@ import {
   getBrainRegistry,
 } from "@/lib/agent/brainRegistry";
 import { DefaultBrain } from "@/lib/agent/brains/defaultBrain";
+import { PlannerBrain } from "@/lib/agent/brains/plannerBrain";
 import { runtimeLog } from "@/lib/runtime-supervisor";
 
 /** Built-in brains that are registered at platform init */
 const BUILTIN_BRAINS = [
   new DefaultBrain(),
+  new PlannerBrain(),
 ] as const;
 
 // ── Brain Service Definition ────────────────────────────────
@@ -29,7 +31,7 @@ const BUILTIN_BRAINS = [
 const brainService: PlatformService = {
   descriptor: {
     name: "brain-registry",
-    version: "9.0.0",
+    version: "9.1.0",
     dependencies: ["supervisor"],
     priority: 2,
     description: "Agent brain registry — cognitive function management, brain discovery, hot-reload",

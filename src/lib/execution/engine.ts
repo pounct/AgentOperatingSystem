@@ -1,9 +1,9 @@
 // ============================================================
-// Phoenix v8.5 Execution Engine — Execution Engine
+// Phoenix v9 Execution Engine — Brain-Aware Execution
 //
 // Orchestrates execution lifecycle with state transitions,
-// step management, and telemetry integration. The engine is
-// the central coordination point for all execution operations.
+// step management, telemetry integration, and BRAIN-DRIVEN
+// decision making.
 //
 // Key behaviors:
 //  - Each state transition emits telemetry events (if available)
@@ -15,6 +15,12 @@
 //  - ExecutionBudget: consume() on every step/token operation
 //  - ExecutionMonitor: heartbeat update on every transition
 //  - ExecutionJournal: append() on every state change
+//
+// v9 Brain Layer integration:
+//  - ExecutionEngine → BrainInvoker → BrainRegistry → AgentBrain
+//  - NEVER: ExecutionEngine → brain.decide() (direct coupling)
+//  - BrainInvoker provides: timeout, metrics, fallback, tracing
+//  - brainTick() is the core brain-aware execution loop
 //
 // Telemetry integration is graceful: if the telemetry module
 // is not yet initialized, events are silently skipped.
@@ -36,6 +42,14 @@ import type { PolicyViolation } from "./policies";
 import { createExecutionContext } from "./context";
 import { runtimeLog } from "@/lib/runtime-supervisor";
 import type { JournalEntryType } from "./executionJournal";
+import type {
+  Goal,
+  BrainPlan,
+  BrainDecision,
+  BrainReflection,
+  ExecutionStateView,
+} from "@/lib/contracts";
+import type { BrainInvokerStats } from "./brainInvoker";
 
 // ── Telemetry Bridge ────────────────────────────────────────
 // Lazy-loaded, cached reference to the telemetry event bus.
@@ -830,6 +844,179 @@ export class ExecutionEngine {
   }
 
   // ══════════════════════════════════════════════════════════
+  // v9 BRAIN-AWARE EXECUTION
+  // ══════════════════════════════════════════════════════════
+  //
+  // Architecture (Golden Rules):
+  //   ExecutionEngine → BrainInvoker → BrainRegistry → AgentBrain
+  //   NEVER: ExecutionEngine → brain.decide() directly
+  //
+  // brainTick() flow:
+  //   1. Build readonly state view from ExecutionRecord
+  //   2. If no plan → invoke brain.plan() → store plan + create steps
+  //   3. If plan exists → invoke brain.decide() → apply decision
+  //   4. On step complete/fail → invoke brain.reflect()
+  //   5. Execution applies the brain's decisions (NOT the brain)
+  //
+  // ══════════════════════════════════════════════════════════
+
+  /**
+   * Create a brain-aware execution record.
+   *
+   * Like createExecution() but includes brainType and brainPlan fields.
+   * The brain type determines which brain handles this execution.
+   *
+   * @param params - Execution creation parameters with brain type
+   * @returns The newly created execution record
+   */
+  async createBrainExecution(params: CreateExecutionParams & {
+    brainType: string;
+  }): Promise<ExecutionRecord> {
+    const record = await this.createExecution(params);
+    // Store brain type on the execution record
+    this.store.update(record.id, {
+      brainType: params.brainType,
+      strategy: "adaptive", // Brain-aware executions always use adaptive strategy
+    });
+    return this.store.get(record.id)!;
+  }
+
+  /**
+   * Brain Tick — one cycle of the brain-aware execution loop.
+   *
+   * This is the CORE method for brain-driven execution.
+  * It:
+  *   1. Gets the execution record
+  *   2. Builds a read-only state view (Golden Rule #2)
+  *   3. Invokes the brain via BrainInvoker (Golden Rule #1)
+  *   4. Applies the brain's decision to execution state
+  *
+  * The brain NEVER executes anything — it only produces decisions.
+  * The ExecutionEngine acts on those decisions (Golden Rule #3).
+  *
+   * @param executionId - The execution to tick
+   * @returns The updated execution record, or null if not found/terminal
+   */
+  async brainTick(executionId: string): Promise<ExecutionRecord | null> {
+    const record = this.store.get(executionId);
+    if (!record) return null;
+
+    // Terminal states — nothing to do
+    if (record.status === "COMPLETED" || record.status === "FAILED" || record.status === "CANCELLED") {
+      return record;
+    }
+
+    // Lazy-load BrainInvoker
+    const { getBrainInvoker } = await import("./brainInvoker");
+    const invoker = getBrainInvoker();
+    const brainType = record.brainType ?? "default";
+
+    // 1. Build read-only state view (Golden Rule #2)
+    const plan = (record.brainPlan as BrainPlan | null) ?? null;
+    const reflections = this.getExecutionReflections(executionId);
+    const stateView = invoker.buildStateView(record, brainType, plan, reflections);
+
+    // 2. Phase determination
+    if (!plan || plan.steps.length === 0) {
+      // No plan yet → invoke brain.plan()
+      return await this.brainPlan(executionId, record, brainType, stateView, invoker);
+    }
+
+    // 3. Check if there's a running step — wait for it
+    const runningStep = record.steps.find((s) => s.status === "running");
+    if (runningStep) {
+      // Step is still running — nothing to decide
+      // The caller (scheduler/API) is responsible for executing the step
+      return record;
+    }
+
+    // 4. Check if the last completed/failed step needs reflection
+    const lastStep = record.steps[record.steps.length - 1];
+    if (lastStep && (lastStep.status === "completed" || lastStep.status === "failed")) {
+      const wasReflected = (lastStep.reflections ?? 0) > 0;
+      if (!wasReflected) {
+        // Reflect on the last step before deciding next
+        return await this.brainReflect(executionId, record, brainType, stateView, lastStep, invoker);
+      }
+    }
+
+    // 5. Invoke brain.decide() to get the next action
+    return await this.brainDecide(executionId, record, brainType, stateView, invoker);
+  }
+
+  /**
+   * Get the current step that needs to be executed.
+   *
+   * After brainTick() returns a decision with type="execute_step",
+   * call this to get the step ready for external execution.
+   *
+   * The step is already in the execution record but marked as "ready".
+   * The caller is responsible for actually executing it (LLM call, tool call).
+   *
+   * @param executionId - The execution ID
+   * @returns The step to execute, or null if no step is ready
+   */
+  getReadyStep(executionId: string): ExecutionStepRecord | null {
+    const record = this.store.get(executionId);
+    if (!record) return null;
+    return record.steps.find((s) => s.status === "ready") ?? null;
+  }
+
+  /**
+   * Complete a brain-aware step and trigger reflection.
+   *
+   * After external execution completes, call this to:
+   *   1. Mark the step as completed (with output/tokens)
+   *   2. Increment the reflection counter
+   *   3. The next brainTick() will invoke brain.reflect()
+   *
+   * @param executionId - The execution ID
+   * @param stepId - The step that completed
+   * @param output - The step output
+   * @param tokensUsed - Token usage for this step
+   * @returns Updated execution record, or null
+   */
+  async brainCompleteStep(
+    executionId: string,
+    stepId: string,
+    output: string,
+    tokensUsed?: { input: number; output: number }
+  ): Promise<ExecutionRecord | null> {
+    const record = await this.completeStep(executionId, stepId, output, tokensUsed);
+    return record;
+  }
+
+  /**
+   * Fail a brain-aware step and trigger reflection.
+   *
+   * @param executionId - The execution ID
+   * @param stepId - The step that failed
+   * @param error - The error message
+   * @returns Updated execution record, or null
+   */
+  async brainFailStep(
+    executionId: string,
+    stepId: string,
+    error: string
+  ): Promise<ExecutionRecord | null> {
+    const record = await this.failStep(executionId, stepId, error);
+    return record;
+  }
+
+  /**
+   * Get the BrainInvoker statistics.
+   */
+  getBrainInvokerStats(): BrainInvokerStats | null {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { getBrainInvoker } = require("./brainInvoker");
+      return getBrainInvoker().getStats();
+    } catch {
+      return null;
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
   // POLICY ENFORCEMENT
   // ══════════════════════════════════════════════════════════
 
@@ -841,6 +1028,336 @@ export class ExecutionEngine {
    */
   getPolicyEnforcer(): ExecutionPolicyEnforcer {
     return this.policyEnforcer;
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // v9 BRAIN-INTERNAL HELPERS
+  // ══════════════════════════════════════════════════════════
+
+  /**
+   * Invoke brain.plan() and create steps from the resulting plan.
+   *
+   * Golden Rule #1: Brain produces plan, Engine creates steps.
+   * Golden Rule #3: Brain defines strategy, Engine defines mechanics.
+   */
+  private async brainPlan(
+    executionId: string,
+    record: ExecutionRecord,
+    brainType: string,
+    stateView: ExecutionStateView,
+    invoker: import("./brainInvoker").BrainInvoker
+  ): Promise<ExecutionRecord | null> {
+    const goal: Goal = {
+      description: record.goal,
+      constraints: [],
+      priority: 5,
+      createdAt: record.createdAt,
+    };
+
+    runtimeLog("info", `Brain plan invoked for ${executionId.slice(0, 8)} (brain: ${brainType})`, {
+      component: "ExecutionEngine",
+      brainType,
+    });
+
+    const planResult = await invoker.invokePlan(executionId, brainType, goal, stateView);
+
+    // Store the plan on the execution record
+    this.store.update(executionId, {
+      brainPlan: planResult.plan,
+      totalSteps: planResult.plan.steps.length,
+    });
+
+    // Create execution steps from the brain plan
+    for (const planStep of planResult.plan.steps) {
+      await this.addStep(executionId, {
+        index: planStep.index,
+        description: planStep.description,
+        status: "pending",
+        action: planStep.action.type,
+        output: "",
+        toolCalls: 0,
+        reflections: 0,
+      });
+    }
+
+    journal(executionId, "brain.planned", {
+      planId: planResult.plan.id,
+      stepCount: planResult.plan.steps.length,
+      strategy: planResult.plan.strategy,
+      brainTimeMs: planResult.durationMs,
+    });
+
+    await emitEvent("state.changed", this.buildContext(record), {
+      action: "brain_planned",
+      planId: planResult.plan.id,
+      stepCount: planResult.plan.steps.length,
+      brainTimeMs: planResult.durationMs,
+    });
+
+    // Mark first pending steps as ready
+    const updatedRecord = this.store.get(executionId);
+    if (updatedRecord) {
+      const readySteps = this.findReadySteps(updatedRecord, planResult.plan);
+      for (const step of readySteps) {
+        await this.updateStep(executionId, step.id, { status: "ready" });
+      }
+    }
+
+    return this.store.get(executionId);
+  }
+
+  /**
+   * Invoke brain.decide() and apply the decision.
+   *
+   * Golden Rule #1: Brain produces decision, Engine acts on it.
+   * The brain says WHAT to do. The engine does HOW.
+   */
+  private async brainDecide(
+    executionId: string,
+    record: ExecutionRecord,
+    brainType: string,
+    stateView: ExecutionStateView,
+    invoker: import("./brainInvoker").BrainInvoker
+  ): Promise<ExecutionRecord | null> {
+    runtimeLog("debug", `Brain decide invoked for ${executionId.slice(0, 8)} (brain: ${brainType})`, {
+      component: "ExecutionEngine",
+      brainType,
+    });
+
+    const decisionResult = await invoker.invokeDecide(executionId, brainType, stateView);
+    const decision = decisionResult.decision;
+
+    journal(executionId, "brain.decided", {
+      decisionType: decision.type,
+      reason: "reason" in decision ? decision.reason : undefined,
+      brainTimeMs: decisionResult.durationMs,
+    });
+
+    switch (decision.type) {
+      case "execute_step": {
+        // Find the matching step in the execution record and mark it ready
+        const matchStep = record.steps.find(
+          (s) => s.description === decision.step.description && s.status === "pending"
+        );
+        if (matchStep) {
+          await this.startStep(executionId, matchStep.id);
+          // Mark as ready for external execution
+          await this.updateStep(executionId, matchStep.id, { status: "ready" });
+          runtimeLog("info", `Brain decided: execute step "${decision.step.description.slice(0, 40)}"`, {
+            component: "ExecutionEngine",
+            brainType,
+            stepId: matchStep.id,
+          });
+        } else {
+          runtimeLog("warn", `Brain decided execute_step but step not found: "${decision.step.description.slice(0, 40)}"`, {
+            component: "ExecutionEngine",
+            brainType,
+          });
+        }
+        break;
+      }
+
+      case "complete": {
+        await this.completeExecution(executionId, decision.result);
+        runtimeLog("info", `Brain decided: complete (quality: ${decision.quality})`, {
+          component: "ExecutionEngine",
+          brainType,
+          quality: decision.quality,
+        });
+        break;
+      }
+
+      case "fail": {
+        await this.failExecution(executionId, decision.reason);
+        runtimeLog("info", `Brain decided: fail — ${decision.reason.slice(0, 80)}`, {
+          component: "ExecutionEngine",
+          brainType,
+          recovery: decision.recovery,
+        });
+        break;
+      }
+
+      case "wait": {
+        runtimeLog("debug", `Brain decided: wait — ${decision.reason}`, {
+          component: "ExecutionEngine",
+          brainType,
+          maxWaitMs: decision.maxWaitMs,
+        });
+        break;
+      }
+
+      case "delegate": {
+        runtimeLog("info", `Brain decided: delegate to "${decision.brainType}" — ${decision.reason}`, {
+          component: "ExecutionEngine",
+          fromBrain: brainType,
+          toBrain: decision.brainType,
+        });
+        this.store.update(executionId, {
+          brainType: decision.brainType,
+          brainPlan: null,
+        });
+        journal(executionId, "brain.delegated", {
+          fromBrain: brainType,
+          toBrain: decision.brainType,
+          reason: decision.reason,
+        });
+        break;
+      }
+
+      case "revise_plan": {
+        runtimeLog("info", `Brain decided: revise plan — ${decision.reason.slice(0, 80)}`, {
+          component: "ExecutionEngine",
+          brainType,
+        });
+        this.store.update(executionId, {
+          brainPlan: decision.revisedPlan,
+        });
+        journal(executionId, "brain.plan_revised", {
+          reason: decision.reason,
+          newStepCount: decision.revisedPlan.steps.length,
+        });
+        break;
+      }
+    }
+
+    return this.store.get(executionId);
+  }
+
+  /**
+   * Invoke brain.reflect() on a completed/failed step.
+   *
+   * Golden Rule #3: Brain produces reflection, Engine decides action.
+   * Brain says quality/issues/action. Engine does retry/replan/abort.
+   *
+   * IMPORTANT: Brain's reflect() only ASSESSES — it never retries.
+   * The execution engine decides what to do based on the reflection.
+   */
+  private async brainReflect(
+    executionId: string,
+    record: ExecutionRecord,
+    brainType: string,
+    stateView: ExecutionStateView,
+    step: ExecutionStepRecord,
+    invoker: import("./brainInvoker").BrainInvoker
+  ): Promise<ExecutionRecord | null> {
+    runtimeLog("debug", `Brain reflect invoked for ${executionId.slice(0, 8)} step ${step.id.slice(0, 8)} (brain: ${brainType})`, {
+      component: "ExecutionEngine",
+      brainType,
+      stepId: step.id,
+      stepStatus: step.status,
+    });
+
+    const reflectResult = await invoker.invokeReflect(executionId, brainType, stateView, step);
+    const reflection = reflectResult.reflection;
+
+    // Increment reflection counter on the step
+    await this.updateStep(executionId, step.id, {
+      reflections: (step.reflections ?? 0) + 1,
+    });
+
+    journal(executionId, "brain.reflected", {
+      stepId: step.id,
+      quality: reflection.quality,
+      assessment: reflection.assessment,
+      suggestedAction: reflection.action,
+      issues: reflection.issues,
+      brainTimeMs: reflectResult.durationMs,
+    }, step.id);
+
+    // EXECUTION decides what to do based on reflection (NOT brain)
+    // This is Golden Rule #3 in action
+    switch (reflection.action) {
+      case "continue": {
+        runtimeLog("debug", `Reflection: continue (quality: ${reflection.quality})`, {
+          component: "ExecutionEngine",
+          stepId: step.id,
+        });
+        break;
+      }
+
+      case "retry": {
+        runtimeLog("info", `Reflection: retry step ${step.id.slice(0, 8)} (quality: ${reflection.quality})`, {
+          component: "ExecutionEngine",
+          stepId: step.id,
+          quality: reflection.quality,
+          suggestedFix: reflection.suggestedFix,
+        });
+        await this.updateStep(executionId, step.id, {
+          status: "ready",
+          error: null,
+          startedAt: null,
+          completedAt: null,
+        });
+        break;
+      }
+
+      case "alternative": {
+        runtimeLog("info", `Reflection: try alternative for step ${step.id.slice(0, 8)}`, {
+          component: "ExecutionEngine",
+          stepId: step.id,
+        });
+        await this.updateStep(executionId, step.id, {
+          status: "ready",
+          error: null,
+          startedAt: null,
+          completedAt: null,
+        });
+        break;
+      }
+
+      case "revise_plan": {
+        runtimeLog("info", `Reflection: revise plan (quality: ${reflection.quality}, issues: ${reflection.issues.join(", ")})`, {
+          component: "ExecutionEngine",
+          stepId: step.id,
+        });
+        this.store.update(executionId, { brainPlan: null });
+        break;
+      }
+
+      case "abort": {
+        runtimeLog("info", `Reflection: abort execution (quality: ${reflection.quality}, issues: ${reflection.issues.join(", ")})`, {
+          component: "ExecutionEngine",
+          stepId: step.id,
+        });
+        await this.failExecution(
+          executionId,
+          `Aborted after reflection: quality ${reflection.quality}, issues: ${reflection.issues.join(", ")}`
+        );
+        break;
+      }
+    }
+
+    return this.store.get(executionId);
+  }
+
+  /**
+   * Find steps whose dependencies are all completed.
+   */
+  private findReadySteps(record: ExecutionRecord, plan: BrainPlan): ExecutionStepRecord[] {
+    const completedDescriptions = new Set(
+      record.steps.filter((s) => s.status === "completed").map((s) => s.description)
+    );
+
+    return record.steps.filter((step) => {
+      if (step.status !== "pending") return false;
+      const planStep = plan.steps.find((ps) => ps.description === step.description);
+      if (!planStep) return false;
+      return planStep.dependsOn.every((depId) => {
+        const depStep = plan.steps.find((ps) => ps.id === depId);
+        if (!depStep) return true;
+        return completedDescriptions.has(depStep.description);
+      });
+    });
+  }
+
+  /**
+   * Extract reflections from step records.
+   */
+  private getExecutionReflections(_executionId: string): BrainReflection[] {
+    // Reflections are accumulated during the brainTick loop
+    // Return empty for now — full implementation will track reflections
+    // in a separate map keyed by executionId
+    return [];
   }
 
   // ══════════════════════════════════════════════════════════

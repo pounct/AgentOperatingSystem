@@ -170,6 +170,10 @@ export interface ExecutionRecord {
   compacted?: boolean;
   /** Execution policy applied to this execution (defaults used if absent) */
   policy?: Partial<ExecutionPolicy>;
+  /** Brain type assigned to this execution (v9 brain-aware execution) */
+  brainType?: string;
+  /** Current brain plan (v9 — stored on execution for brain continuity) */
+  brainPlan?: unknown;
   /** Policy violation details if execution was auto-failed due to a policy breach */
   policyViolation?: {
     policy: string;

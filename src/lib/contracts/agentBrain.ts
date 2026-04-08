@@ -191,6 +191,39 @@ export interface BrainReflection {
   suggestedFix?: string;
 }
 
+// ── Deep Readonly Utility (Golden Rule #2 Enforcement) ──────
+
+/**
+ * DeepReadonly — recursively makes all properties readonly.
+ *
+ * Used to enforce Golden Rule #2:
+ *   Brain reads projection, NEVER real state.
+ *   Brain receives ReadonlyExecutionView = DeepReadonly<ExecutionStateView>.
+ *
+ * At compile time: TypeScript prevents mutations.
+ * At runtime: BrainInvoker can Object.freeze() the view.
+ *
+ * @example
+ * ```ts
+ * type FrozenView = DeepReadonly<ExecutionStateView>;
+ * view.status = 'COMPLETED'; // ❌ TypeScript error
+ * view.completedSteps.push(...); // ❌ TypeScript error
+ * ```
+ */
+export type DeepReadonly<T> = {
+  readonly [K in keyof T]: T[K] extends (...args: unknown[]) => unknown ? T[K] : T[K] extends object ? DeepReadonly<T[K]> : T[K];
+};
+
+/**
+ * ReadonlyExecutionView — the frozen state projection given to brains.
+ *
+ * Alias for DeepReadonly<ExecutionStateView>.
+ * All brain methods (plan, decide, reflect) receive this type.
+ *
+ * Golden Rule #2: If you can mutate the view, the architecture is broken.
+ */
+export type ReadonlyExecutionView = DeepReadonly<ExecutionStateView>;
+
 // ── Execution State View (read-only for the brain) ───────────
 
 /**
@@ -199,8 +232,13 @@ export interface BrainReflection {
  * This is NOT the execution store — it's a projection that the
  * brain can read to make decisions. The brain NEVER mutates this.
  *
- * The execution engine is responsible for creating this view
- * from the ExecutionRecord + ExecutionStore.
+ * The execution engine (via BrainInvoker) is responsible for
+ * creating this view from the ExecutionRecord + ExecutionStore.
+ *
+ * Golden Rule #2:
+ *   Brain reads this projection.
+ *   Execution holds MutableExecutionState (ExecutionRecord).
+ *   NEVER pass ExecutionRecord directly to a brain.
  */
 export interface ExecutionStateView {
   /** Execution ID */
@@ -248,12 +286,36 @@ export interface ExecutionStateView {
  * A Brain is a PURE decision function. It receives execution state
  * and produces decisions. It owns NO state.
  *
- * Rules:
+ * ┌──────────────────────────────────────────────────────────────┐
+ * │  PHOENIX v9 — 3 GOLDEN RULES FOR BRAINS                      │
+ * ├──────────────────────────────────────────────────────────────┤
+ * │                                                              │
+ * │  Rule #1: Brain = Decision ONLY (never execution)             │
+ * │    ❌ Never: await gateway.generate(...)                      │
+ * │    ✅ Always: return { type: "execute_step", step: {...} }    │
+ * │    Test: Remove ExecutionEngine → Brain cannot function.      │
+ * │                                                              │
+ * │  Rule #2: Brain reads PROJECTION (never real state)           │
+ * │    ❌ Never: context.steps.push(...)                          │
+ * │    ❌ Never: context.status = "failed"                         │
+ * │    ✅ Always: context.getPendingSteps() (read-only)            │
+ * │    Brain receives ReadonlyExecutionView. Execution owns state. │
+ * │                                                              │
+ * │  Rule #3: Brain = POLICY (not strategy)                       │
+ * │    Brain: decide(), reflect() — what/continue/correct          │
+ * │    Planner: buildPlan() — strategy                             │
+ * │    Execution: runPlan() — mechanics                            │
+ * │    Brain answers 3 questions: what to do? continue? correct?   │
+ * │                                                              │
+ * │  SECRET RULE: Execution MUST survive a stupid Brain.          │
+ * │    Replace DefaultBrain with RandomBrain → runtime works.     │
+ * │    Because brains change, runtime stays.                       │
+ * └──────────────────────────────────────────────────────────────┘
+ *
+ * Import rules:
  *  - Brain MUST be stateless (no mutable instance fields)
- *  - Brain MUST NOT import from: execution/, kernel/, telemetry/, runtime-supervisor
- *  - Brain MAY import from: contracts/, agent/memory-layer, agent/tool-registry
- *  - Brain receives: ExecutionStateView (read-only)
- *  - Brain returns: BrainDecision (pure output)
+ *  - Brain MUST NOT import from: execution/, kernel/, telemetry/
+ *  - Brain MAY import from: contracts/ only
  *
  * @example
  * ```ts
