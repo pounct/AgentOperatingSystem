@@ -1,29 +1,44 @@
 // ============================================================
-// Phoenix v10.x — Lifecycle Rule
+// Phoenix Trace Validator — Lifecycle Rule
 //
-// Validates that execution state transitions follow the
-// closed state machine defined in the Failure Model.
+// Validates that lifecycle state transitions are legal.
+//   - running → paused ✅
+//   - running → failed ✅
+//   - paused → running ✅
+//   - failed → running ❌ (terminal)
+//   - failed → paused ❌ (terminal)
 //
-// Valid transitions:
-//   running  → paused, failed
-//   paused   → running
-//
-// Terminal states (failed, completed) have no outgoing transitions.
-//
-// If violated → ILLEGAL_TRANSITION
+// Reference: Failure Model (docs/phoenix-failure-model.md)
+// Invariant: I13 — No implicit state transitions
 // ============================================================
 
 import type { TraceRule } from "../types";
 
 /**
- * Closed set of valid lifecycle transitions.
- * Missing entry = no transition allowed (terminal state).
+ * Valid lifecycle state transitions.
+ *
+ * Key rules:
+ *   - running can go to paused or failed
+ *   - paused can go back to running
+ *   - Terminal states (failed, completed, cancelled) cannot transition
  */
-const VALID_TRANSITIONS: Record<string, ReadonlySet<string>> = {
-  running: new Set(["paused", "failed", "completed"]),
-  paused: new Set(["running"]),
+const VALID_TRANSITIONS: Record<string, string[]> = {
+  running: ["paused", "failed", "completed"],
+  paused: ["running"],
+  failed: [],
+  completed: [],
+  cancelled: [],
 };
 
+/**
+ * Lifecycle rule: validates execution state transitions.
+ *
+ * Checks:
+ *   - execution.state events follow valid state machine transitions
+ *   - Terminal states (failed, completed, cancelled) never transition
+ *
+ * Violations indicate illegal lifecycle manipulation.
+ */
 export const lifecycleRule: TraceRule = (trace) => {
   const errors = [];
   let lastState: string | null = null;
@@ -33,19 +48,12 @@ export const lifecycleRule: TraceRule = (trace) => {
 
     const nextState = event.payload?.state as string | undefined;
 
-    if (!nextState) {
-      errors.push({
-        code: "ILLEGAL_TRANSITION",
-        message: "execution.state event missing state in payload",
-        executionId: event.executionId,
-        eventIndex: index,
-      });
-      return;
-    }
+    if (!nextState) return;
 
     if (lastState !== null) {
       const allowed = VALID_TRANSITIONS[lastState];
-      if (!allowed || !allowed.has(nextState)) {
+
+      if (!allowed || !allowed.includes(nextState)) {
         errors.push({
           code: "ILLEGAL_TRANSITION",
           message: `Illegal lifecycle transition: ${lastState} → ${nextState}`,

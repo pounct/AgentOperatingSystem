@@ -1,28 +1,24 @@
 // ============================================================
-// Phoenix v10.7 — Ordering Rule
+// Phoenix Trace Validator — Ordering Rule
 //
-// Validates strict monotonic ordering of trace events.
+// Validates that trace events are strictly ordered.
+//   - Sequence numbers must be strictly increasing
+//   - Timestamps must be non-decreasing
 //
-// Invariants enforced:
-//   - sequence must be strictly increasing (sequence[i] < sequence[i+1])
-//   - timestamp must be non-decreasing (timestamp[i] <= timestamp[i+1])
-//
-// References:
-//   - Trace Spec: "Events must be strictly ordered per execution"
-//   - Invariant I13: "No implicit state transitions" (ordering enables this)
+// Invariant: I13 — No implicit state transitions
+//            (ordering violations hide implicit transitions)
 // ============================================================
 
 import type { TraceRule } from "../types";
 
 /**
- * Validate that trace events are in strict monotonic order.
+ * Ordering rule: ensures trace events are in valid sequence order.
  *
- * Checks two ordering constraints:
- * 1. Sequence numbers must be strictly increasing
- * 2. Timestamps must be non-decreasing (equal is OK for
- *    micro-batch or same-tick events, but sequence must differ)
+ * Checks:
+ *   - sequence[i] < sequence[i+1] (strictly increasing)
+ *   - timestamp[i] <= timestamp[i+1] (non-decreasing)
  *
- * A single event trace is always valid (nothing to compare).
+ * Violations indicate trace corruption or clock skew.
  */
 export const orderingRule: TraceRule = (trace) => {
   const errors = [];
@@ -31,23 +27,23 @@ export const orderingRule: TraceRule = (trace) => {
     const current = trace[i];
     const next = trace[i + 1];
 
-    // Sequence must be STRICTLY increasing
+    // Sequence must be strictly increasing
     if (current.sequence >= next.sequence) {
       errors.push({
         code: "ORDER_VIOLATION",
         message: `Sequence not strictly increasing: ${current.sequence} >= ${next.sequence}`,
         executionId: current.executionId,
-        eventIndex: i + 1,
+        eventIndex: i,
       });
     }
 
-    // Timestamp must be non-decreasing (equal allowed, sequence breaks ties)
+    // Timestamps must be non-decreasing (equal = same tick, allowed)
     if (current.timestamp > next.timestamp) {
       errors.push({
         code: "ORDER_VIOLATION",
-        message: `Timestamp out of order: ${current.timestamp} > ${next.timestamp}`,
+        message: `Timestamps out of order: ${current.timestamp} > ${next.timestamp}`,
         executionId: current.executionId,
-        eventIndex: i + 1,
+        eventIndex: i,
       });
     }
   }

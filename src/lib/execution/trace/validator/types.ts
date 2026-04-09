@@ -1,81 +1,60 @@
 // ============================================================
-// Phoenix v10.7 — Trace Validator Types
+// Phoenix Trace Validator — Types
 //
-// Defines the type system for execution trace validation.
-// The validator verifies structural correctness of execution
-// traces without knowledge of tools, brain, or concrete policies.
+// Structural validation types for execution traces.
+// The validator checks structural integrity, ordering,
+// completeness, and invariant compliance of trace events.
 //
-// Architecture:
-//   TraceValidator (pipeline) → TraceRule (per-rule) → Result
+// Design rule: Validator NEVER knows about Brain, Tools,
+// Memory, or concrete Policies. It validates structure only.
 //
-// Design rule: Structural-only validation.
-//   - The validator never imports tools, brain, memory, or
-//     concrete policy implementations.
-//   - It validates STRUCTURE → ORDER → COHERENCE → COMPLETENESS
-//
-// This prevents Capability Collapse in the validator itself.
+// Reference: docs/phoenix-execution-trace-spec.md
+//            docs/phoenix-invariants.md
 // ============================================================
 
-// ── Execution Outcome Types (aligned with ExecutionOutcome.ts) ──
+// ── Execution Decision Types (structural subset) ──────────
 
-/** Actions an execution can take (mirror of ExecutionAction) */
-export type TraceAction = "continue" | "pause" | "fail" | "retry";
+/** Valid execution actions (mirrors ExecutionOutcome) */
+export type ExecutionAction = "continue" | "pause" | "fail" | "retry";
 
-/** Authorities that can produce execution decisions (mirror of ExecutionAuthority) */
-export type TraceAuthority = "policy" | "phase" | "engine";
+/** Valid execution authorities (mirrors ExecutionOutcome) */
+export type ExecutionAuthority = "policy" | "phase" | "engine";
 
-// ── Trace Event ──────────────────────────────────────────────
+// ── Trace Event ───────────────────────────────────────────
 
 /**
- * A single event in an execution trace.
+ * A single immutable event in an execution trace.
  *
- * Each event is:
- *   - Immutable (once appended, never modified)
- *   - Timestamped (monotonic within an execution)
- *   - Ordered (sequence number strictly increasing)
- *   - Self-describing (type + payload)
- *
- * @example
- * ```ts
- * {
- *   id: "evt_abc123",
- *   executionId: "exec_456",
- *   type: "execution.outcome",
- *   timestamp: 1710000000000,
- *   sequence: 42,
- *   payload: { action: "fail", authority: "policy", reason: "budget exceeded" }
- * }
- * ```
+ * Must contain:
+ *   - id: unique event identifier
+ *   - executionId: which execution this belongs to
+ *   - type: event category (e.g. "execution.outcome")
+ *   - timestamp: monotonic epoch ms
+ *   - sequence: strictly increasing per execution
+ *   - payload: optional structured data
  */
 export interface TraceEvent {
-  /** Unique event identifier */
-  readonly id: string;
-  /** Execution this event belongs to */
-  readonly executionId: string;
-  /** Event type (e.g. "execution.outcome", "phase.started") */
-  readonly type: string;
-  /** Monotonic timestamp (epoch ms) */
-  readonly timestamp: number;
-  /** Strictly increasing sequence number within execution */
-  readonly sequence: number;
-  /** Event-specific data payload */
-  readonly payload?: Record<string, unknown>;
+  id: string;
+  executionId: string;
+  type: string;
+  timestamp: number;
+  sequence: number;
+  payload?: Record<string, unknown>;
 }
 
-// ── Validation Error Codes ───────────────────────────────────
+// ── Validation Error Codes ────────────────────────────────
 
 /**
- * Error codes for trace validation failures.
+ * Structurally meaningful error codes for trace validation.
  *
- * Each code maps to a specific structural invariant violation:
- *
- * - ORDER_VIOLATION      — events out of monotonic order
- * - MISSING_OUTCOME      — no execution.outcome event in trace
- * - INVALID_ACTION       — unknown action in outcome payload
- * - INVALID_AUTHORITY    — unknown or unauthorized authority
- * - ILLEGAL_TRANSITION   — lifecycle state machine violation
- * - INVARIANT_BROKEN     — formal invariant (I1-I15) violation
- * - TRACE_CORRUPTION     — missing required identifiers or structure
+ * Each code maps to a specific architectural violation:
+ *   - ORDER_VIOLATION: events out of sequence/timestamp order
+ *   - MISSING_OUTCOME: no execution.outcome event in trace
+ *   - INVALID_ACTION: outcome action not in allowed set
+ *   - INVALID_AUTHORITY: outcome authority not in allowed set
+ *   - ILLEGAL_TRANSITION: lifecycle state transition not allowed
+ *   - INVARIANT_BROKEN: formal invariant (I1-I15) violated
+ *   - TRACE_CORRUPTION: required fields missing or malformed
  */
 export type TraceValidationErrorCode =
   | "ORDER_VIOLATION"
@@ -86,126 +65,50 @@ export type TraceValidationErrorCode =
   | "INVARIANT_BROKEN"
   | "TRACE_CORRUPTION";
 
-// ── Validation Error ─────────────────────────────────────────
+// ── Validation Result Types ───────────────────────────────
 
-/**
- * A trace validation error.
- *
- * Each error is tied to a specific execution and optionally
- * a specific event index for pinpointing the violation.
- */
+/** A structural error found during trace validation */
 export interface TraceValidationError {
-  /** Machine-readable error code */
-  readonly code: TraceValidationErrorCode;
-  /** Human-readable error description */
-  readonly message: string;
-  /** Execution ID where the violation occurred */
-  readonly executionId: string;
-  /** Index of the offending event in the trace (if applicable) */
-  readonly eventIndex?: number;
+  code: TraceValidationErrorCode;
+  message: string;
+  executionId: string;
+  eventIndex?: number;
 }
 
-// ── Validation Warning ───────────────────────────────────────
-
-/**
- * A trace validation warning (non-blocking).
- *
- * Warnings indicate potential issues that do not invalidate
- * the trace but may warrant investigation.
- */
+/** A non-fatal warning found during trace validation */
 export interface TraceValidationWarning {
-  /** Human-readable warning description */
-  readonly message: string;
-  /** Execution ID where the warning was raised */
-  readonly executionId: string;
-  /** Index of the relevant event (if applicable) */
-  readonly eventIndex?: number;
+  message: string;
+  executionId: string;
+  eventIndex?: number;
 }
 
-// ── Validation Result ────────────────────────────────────────
-
-/**
- * Result of trace validation.
- *
- * `valid === true`  → trace passes all structural rules
- * `valid === false` → at least one rule violation detected
- *
- * Stats provide aggregate information for observability:
- *   - events: total events in the trace
- *   - outcomes: number of execution.outcome events
- *   - violations: total error count
- */
+/** Full result of trace validation */
 export interface TraceValidationResult {
-  /** Whether the trace is structurally valid */
-  readonly valid: boolean;
-  /** All structural errors found */
-  readonly errors: TraceValidationError[];
-  /** Non-blocking warnings */
-  readonly warnings: TraceValidationWarning[];
-  /** Aggregate statistics */
-  readonly stats: {
-    /** Total events in the trace */
-    readonly events: number;
-    /** Number of execution.outcome events */
-    readonly outcomes: number;
-    /** Total validation errors */
-    readonly violations: number;
+  valid: boolean;
+  errors: TraceValidationError[];
+  warnings: TraceValidationWarning[];
+  stats: {
+    events: number;
+    outcomes: number;
+    violations: number;
   };
 }
 
-// ── Validation Rule ──────────────────────────────────────────
+// ── Rule Interface ────────────────────────────────────────
 
 /**
- * A validation rule that checks a trace for structural violations.
+ * A trace validation rule.
  *
- * Rules are pure functions — they receive a trace and return
- * errors and optional warnings. Rules must NEVER:
- *   - Import tools, brain, memory, or concrete policies
- *   - Modify the trace
- *   - Have side effects
- *   - Depend on external state
+ * Rules are pure functions: trace in → errors out.
+ * They NEVER know about Brain, Tools, Memory, or Policies.
+ * They validate structure, ordering, completeness only.
  *
- * This ensures the validator remains capability-neutral and
- * compatible with future Capability Kernel (v11).
- *
- * @example
- * ```ts
- * const myRule: TraceRule = (trace) => ({
- *   errors: trace.length === 0
- *     ? [{ code: "TRACE_CORRUPTION", message: "Empty trace", executionId: "unknown" }]
- *     : [],
- * });
- * ```
+ * @param trace - Array of trace events to validate
+ * @returns Object containing errors and optional warnings
  */
 export type TraceRule = (
-  trace: readonly TraceEvent[]
+  trace: TraceEvent[]
 ) => {
   errors: TraceValidationError[];
   warnings?: TraceValidationWarning[];
 };
-
-// ── Valid Actions / Authorities ──────────────────────────────
-
-/** Set of valid ExecutionAction values for validation */
-export const VALID_TRACE_ACTIONS: readonly TraceAction[] = [
-  "continue",
-  "pause",
-  "fail",
-  "retry",
-] as const;
-
-/** Set of valid ExecutionAuthority values for validation */
-export const VALID_TRACE_AUTHORITIES: readonly TraceAuthority[] = [
-  "policy",
-  "phase",
-  "engine",
-] as const;
-
-/** Valid lifecycle transitions (from → allowed targets) */
-export const VALID_LIFECYCLE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
-  running: ["paused", "failed", "completed"],
-  paused: ["running"],
-  completed: [],
-  failed: [],
-  cancelled: [],
-} as const;

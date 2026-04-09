@@ -1157,3 +1157,28 @@ Stage Summary:
 - Enables: deterministic debug, simulation (v14), enterprise audit, deterministic testing
 - Full defense chain: Principles → Invariants → Fitness → Failure Model → ADR → Constitution → Trace Spec
 - "If it is not in the trace, it did not happen."
+
+---
+Task ID: 12
+Agent: Main Orchestrator
+Task: Phoenix Trace Validator — implementation (7 rules + pipeline)
+
+Work Log:
+- Created src/lib/execution/trace/validator/types.ts — TraceEvent, TraceValidationErrorCode (7 codes), TraceValidationError, TraceValidationWarning, TraceValidationResult, TraceRule interface
+- Created src/lib/execution/trace/validator/rules/ordering.rule.ts — Strict sequence increase + non-decreasing timestamps
+- Created src/lib/execution/trace/validator/rules/completeness.rule.ts — At least one execution.outcome required
+- Created src/lib/execution/trace/validator/rules/outcome.rule.ts — action ∈ {continue,pause,fail,retry}, authority ∈ {policy,phase,engine}
+- Created src/lib/execution/trace/validator/rules/authority.rule.ts — Only engine can produce execution.mutation events
+- Created src/lib/execution/trace/validator/rules/lifecycle.rule.ts — State machine: running→{paused,failed,completed}, paused→running, terminals→{}
+- Created src/lib/execution/trace/validator/rules/invariant.rule.ts — I1 (single authority), I2 (engine sole gate), I7 (outcome required)
+- Created src/lib/execution/trace/validator/rules/integrity.rule.ts — All 5 required fields present and non-empty
+- Created src/lib/execution/trace/validator/TraceValidator.ts — Pipeline validator with ordered rule execution, addRule() for extensibility, getRules() for introspection
+- Created src/lib/execution/trace/validator/index.ts — Barrel exports
+- Lint clean (zero errors/warnings)
+
+Stage Summary:
+- Trace Validator: 10 files, ~400 lines total
+- Pipeline order: integrity → ordering → completeness → outcome → authority → lifecycle → invariant
+- Zero dependency on Brain/Tools/Memory/concrete Policies (structure-only validation)
+- Extensible via addRule() — compatible with future Kernel pattern (v11)
+- 7 error codes covering all Trace Spec + Invariant Catalog violations

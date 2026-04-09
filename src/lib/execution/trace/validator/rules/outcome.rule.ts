@@ -1,79 +1,58 @@
 // ============================================================
-// Phoenix v10.7 — Outcome Rule
+// Phoenix Trace Validator — Outcome Consistency Rule
 //
-// Validates structure of execution.outcome events.
+// Validates that execution.outcome events have valid structure.
+//   - action must be in: continue, pause, fail, retry
+//   - authority must be in: policy, phase, engine
 //
-// Invariants enforced:
-//   - action must be a known ExecutionAction
-//   - authority must be a known ExecutionAuthority
-//
-// References:
-//   - Invariant I7: "Decision normalization"
-//   - Invariant I2: "applyOutcome is the sole mutation gate"
+// Reference: ExecutionOutcome.ts (v10.3)
+// Invariant: I7 — Decision normalization
 // ============================================================
 
-import type { TraceRule, TraceValidationError } from "../types";
+import type { TraceRule } from "../types";
 
-/** Valid execution actions */
-const VALID_ACTIONS = new Set(["continue", "pause", "fail", "retry"]);
+/** Valid ExecutionAction values (mirrors ExecutionOutcome) */
+const VALID_ACTIONS = ["continue", "pause", "fail", "retry"] as const;
 
-/** Valid execution authorities */
-const VALID_AUTHORITIES = new Set(["policy", "phase", "engine"]);
+/** Valid ExecutionAuthority values (mirrors ExecutionOutcome) */
+const VALID_AUTHORITIES = ["policy", "phase", "engine"] as const;
 
 /**
- * Validate that all execution.outcome events have valid structure.
+ * Outcome consistency rule: validates execution.outcome event structure.
  *
  * Checks:
- * 1. payload.action must be a known ExecutionAction
- * 2. payload.authority must be a known ExecutionAuthority
+ *   - outcome.action ∈ {continue, pause, fail, retry}
+ *   - outcome.authority ∈ {policy, phase, engine}
  *
- * Unknown actions or authorities indicate a decision format
- * that doesn't conform to the ExecutionOutcome model — this
- * means the decision normalization contract (I7) is broken.
+ * Violations indicate corrupted or unnormalized decisions.
  */
 export const outcomeRule: TraceRule = (trace) => {
-  const errors: TraceValidationError[] = [];
+  const errors = [];
 
-  for (let i = 0; i < trace.length; i++) {
-    const event = trace[i];
-
-    if (event.type !== "execution.outcome") continue;
+  trace.forEach((event, index) => {
+    if (event.type !== "execution.outcome") return;
 
     const action = event.payload?.action;
     const authority = event.payload?.authority;
 
-    if (action === undefined || action === null) {
+    if (!VALID_ACTIONS.includes(action as typeof VALID_ACTIONS[number])) {
       errors.push({
         code: "INVALID_ACTION",
-        message: "execution.outcome missing 'action' in payload",
+        message: `Invalid action in outcome: ${String(action)}`,
         executionId: event.executionId,
-        eventIndex: i,
-      });
-    } else if (!VALID_ACTIONS.has(action as string)) {
-      errors.push({
-        code: "INVALID_ACTION",
-        message: `Unknown action: "${action}" — must be one of: continue, pause, fail, retry`,
-        executionId: event.executionId,
-        eventIndex: i,
+        eventIndex: index,
       });
     }
 
-    if (authority === undefined || authority === null) {
+    if (!VALID_AUTHORITIES.includes(authority as typeof VALID_AUTHORITIES[number])) {
       errors.push({
         code: "INVALID_AUTHORITY",
-        message: "execution.outcome missing 'authority' in payload",
+        message: `Invalid authority in outcome: ${String(authority)}`,
         executionId: event.executionId,
-        eventIndex: i,
-      });
-    } else if (!VALID_AUTHORITIES.has(authority as string)) {
-      errors.push({
-        code: "INVALID_AUTHORITY",
-        message: `Unknown authority: "${authority}" — must be one of: policy, phase, engine`,
-        executionId: event.executionId,
-        eventIndex: i,
+        eventIndex: index,
       });
     }
-  }
+  });
 
   return { errors };
 };
