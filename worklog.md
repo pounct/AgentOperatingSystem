@@ -1208,3 +1208,31 @@ Stage Summary:
 - I16 closes the loop: invalid trace = invalid execution
 - The extractor knows journal types; the validator does NOT — correct separation of concerns
 - Derived events are NOT fabrication — they are explicit derivations from existing journal data
+
+---
+Task ID: 14
+Agent: Main Orchestrator
+Task: Phoenix Replay Engine (v13 preview — deterministic execution reconstruction)
+
+Work Log:
+- Created src/lib/execution/trace/replay/types.ts — ReplayState, ReplayDecision, ReplayMutation, ReplayAnomaly, ReplayResult, ReplayProgress, ReplayEngineConfig, ReplayLifecycleState
+- Created src/lib/execution/trace/replay/ReplayEngine.ts — Full deterministic replay engine:
+  - replayAll(): process entire trace → ReplayResult (decisions, mutations, anomalies, finalState)
+  - step(): process one event → ReplayProgress (state@t snapshot for time-travel debug)
+  - jumpTo(targetIndex): replay from start to target index → ReplayState
+  - getState(): immutable snapshot of current reconstructed state
+  - Event processing: execution.state → lifecycle transition, execution.outcome → record decision, execution.mutation → record mutation + check I2, lifecycle events → state transition
+  - Anomaly detection: DUPLICATE_TERMINAL, TRANSITION_AFTER_TERMINAL, NON_ENGINE_MUTATION
+  - Config: stopOnAnomaly (stop at first), maxAnomalies (auto-stop threshold)
+  - Pure function: zero side effects, zero external calls, zero I/O
+- Created src/lib/execution/trace/replay/index.ts — barrel exports
+- Updated src/lib/execution/trace/index.ts — added replay exports to barrel
+- Updated docs/phoenix-invariants.md — Added I17 (Trace Determinism Invariant): ∀ J: trace(J) = trace(J)
+- Lint clean (zero errors/warnings)
+
+Stage Summary:
+- Trace subsystem now has 3 components: Extractor → Validator → Replay
+- Pipeline: Journal (operational) → Trace (structural) → Validator (proof) → Replay (reconstruction)
+- ReplayEngine is purely structural — never calls Brain/Tools/Memory/external services
+- Supports 2 modes: full replay (replayAll) and step-by-step (step/jumpTo) for time-travel debugging
+- Invariant catalog now has 17 invariants (I1-I17), covering authority, mutation, isolation, determinism, trace validity, and trace determinism

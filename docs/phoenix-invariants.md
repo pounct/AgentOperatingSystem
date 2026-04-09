@@ -289,6 +289,32 @@ Trace Spec (docs/phoenix-execution-trace-spec.md)
 
 ------------------------------------------------------------
 
+# I17 — Trace determinism invariant
+
+For a given journal J, trace extraction is deterministic and idempotent.
+
+Formal:
+
+∀ J: trace(J) = trace(J)
+
+Implication:
+
+Same journal always produces same trace.
+Replay always produces same result.
+Snapshot testing is meaningful.
+
+Without this invariant:
+
+Replay is non-deterministic.
+Debugging depends on luck.
+
+Enforced by:
+
+TraceExtractor (deterministic mapping)
+ReplayEngine (pure function, no side effects)
+
+------------------------------------------------------------
+
 # Invariant Enforcement
 
 Each invariant must map to:
