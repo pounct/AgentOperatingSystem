@@ -260,6 +260,35 @@ Unexplainable behavior.
 
 ------------------------------------------------------------
 
+# I16 — Trace validity invariant
+
+Every execution must produce a valid trace.
+
+An invalid trace invalidates the execution.
+
+Formal:
+
+execution_valid ⇔ trace_valid(trace(execution))
+
+Where trace_valid is enforced by TraceValidator.
+
+Implication:
+
+- Bug invisible → impossible
+- Silent corruption → impossible
+- Unexplained state → impossible
+
+Violation symptom:
+
+TraceValidator reports errors.
+
+Enforced by:
+
+TraceValidator (structural proof engine)
+Trace Spec (docs/phoenix-execution-trace-spec.md)
+
+------------------------------------------------------------
+
 # Invariant Enforcement
 
 Each invariant must map to:

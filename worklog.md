@@ -1182,3 +1182,29 @@ Stage Summary:
 - Zero dependency on Brain/Tools/Memory/concrete Policies (structure-only validation)
 - Extensible via addRule() — compatible with future Kernel pattern (v11)
 - 7 error codes covering all Trace Spec + Invariant Catalog violations
+
+---
+Task ID: 13
+Agent: Main Orchestrator
+Task: Phoenix Trace Extraction Layer (Journal → Trace bridge)
+
+Work Log:
+- Created src/lib/execution/trace/extractor.ts — JournalEntry[] → TraceEvent[] conversion
+  - Category mapping: lifecycle (E1), step (E4), tool (E5), policy (E6), model, memory, reflection, system
+  - Outcome derivation: policy.violation/budget.exhausted/state.changed/lifecycle → execution.outcome
+  - Mutation derivation: lifecycle transitions → execution.mutation (authority="engine")
+  - State derivation: lifecycle transitions → execution.state (for lifecycle rule)
+  - Lossless: every journal entry produces ≥1 trace event (primary + derived)
+  - Idempotent: same input → same output (sort by sequence, deterministic derivation)
+  - extractAndValidate() convenience: extraction + validation in one call
+  - TraceExtractionStats: counts of journal entries, trace events, derived outcomes/mutations/states, categories
+- Created src/lib/execution/trace/index.ts — barrel exports for extractor + validator
+- Updated docs/phoenix-invariants.md — Added I16 (Trace Validity Invariant): execution_valid ⇔ trace_valid
+- Lint clean (zero errors/warnings)
+
+Stage Summary:
+- Trace subsystem now complete: Journal → Extractor → Validator
+- Pipeline: Journal (operational events) → Trace (structural events) → Validator (proof)
+- I16 closes the loop: invalid trace = invalid execution
+- The extractor knows journal types; the validator does NOT — correct separation of concerns
+- Derived events are NOT fabrication — they are explicit derivations from existing journal data
