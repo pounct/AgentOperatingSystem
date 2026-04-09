@@ -1122,3 +1122,23 @@ Stage Summary:
 - Phase hooks enable cross-cutting concerns (telemetry, tracing, debugging, shadow execution) without touching phases
 - All changes are backward-compatible: existing phases work with default `next: "stop"` behavior
 - Pipeline = cœur de Phoenix. The 15% remaining is now closer to 5%.
+
+---
+Task ID: 10
+Agent: Main Orchestrator
+Task: Phoenix Architecture Documentation Suite (8 defensive docs)
+
+Work Log:
+- Saved docs/phoenix-evolution-map.md — Structural roadmap v11→v20 with dependency chain, feature timing rules, structural maturity phases
+- Saved docs/phoenix-design-principles.md — 12 architectural laws (Single Authority, Decision Separation, Capability Neutrality, Policy Blindness, Infrastructure Meaninglessness, Proposal Over Mutation, Boring Execution, Replaceability, Capability Isolation, Observability Without Control, Evolution Order, Structural Integrity Over Speed) + Prime Directive + Long-Term Runtime Law
+- Saved docs/phoenix-architecture-fitness-functions.md — 10 structural CI tests (#1 Layer Dependency, #2 Single Mutation Gate, #3 Policy Purity, #4 Capability Isolation, #5 Engine Neutrality, #6 Phase Mutation, #7 Outcome Enforcement, #8 Observability Separation, #9 Capability Replaceability, #10 Architecture Drift Detection) + CI integration strategy + Architecture Review Trigger Rules
+- Saved docs/phoenix-adr.md — Architecture Decision Records index + template + example ADR-001 + lifecycle rules + ADR quality/time horizon rules + docs/adr/ directory created
+- Saved docs/phoenix-contribution-constitution.md — 20 articles governing evolution (Architecture is law, Structure before capability, No shortcuts, ADR required, Principle violations, Fitness mandatory, Capability isolation sacred, Engine neutrality, Determinism over cleverness, Version stage discipline, Breaking changes, Complexity moves inward, Observability not optional, Layer boundaries, Refactor over patch, Long-term stability, Contributor responsibility, Rejection is structural, Prime Directive, Survivability Rule) + Contribution/Review checklists + Amendment Rule
+- Saved docs/phoenix-invariants.md — 15 formal invariants (I1-I15): Single Execution Authority, applyOutcome sole gate, Policies read-only, Phases propose not enforce, Engine provider-agnostic, Capability isolation, Decision normalization, Deterministic execution flow, Observability completeness, Layer boundaries enforced, Control plane never mutates directly, Scheduler does not execute logic, No implicit state transitions, First-deny-wins, System inspectability
+- Saved docs/phoenix-failure-model.md — 5 failure types (F1 Policy Pre-execution, F2 Phase Execution-time, F3 Infrastructure, F4 Control Plane, F5 Scheduler), 5 allowed failure states, 5 forbidden failure modes (X1-X5), canonical failure flow, recovery model, system guarantees
+
+Stage Summary:
+- Phoenix now has 10 defensive architecture documents — a complete "survivable system" documentation suite
+- Defense chain: Principles → Invariants → Fitness Functions → Failure Model → ADR → Constitution
+- Each doc serves a distinct purpose: navigate, understand, structure, prevent, evolve, constrain, verify, remember, govern, define failure
+- These docs protect architecture across all 4 stages: before dev (Principles/Constitution), during dev (Fitness), at runtime (Invariants), on failure (Failure Model)

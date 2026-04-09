@@ -1,0 +1,286 @@
+# Phoenix Invariant Catalog
+# Non-negotiable truths of the system
+
+Purpose:
+
+Define conditions that must ALWAYS be true.
+
+If an invariant is broken:
+
+System is in invalid state.
+
+Invariants are not guidelines.
+They are binary conditions.
+
+------------------------------------------------------------
+
+# I1 — Single Execution Authority
+
+Only the Engine may apply lifecycle transitions.
+
+Formal:
+
+No component except engine may call:
+- failExecution()
+- pauseExecution()
+- completeExecution()
+- resumeExecution()
+
+Implication:
+
+All decisions must pass through applyOutcome().
+
+Violation symptom:
+
+Multiple components mutating execution state.
+
+------------------------------------------------------------
+
+# I2 — applyOutcome is the sole mutation gate
+
+All lifecycle changes MUST go through applyOutcome().
+
+Formal:
+
+∀ state_transition:
+  must_be_triggered_by(applyOutcome)
+
+Violation symptom:
+
+Hidden mutations bypassing audit trail.
+
+------------------------------------------------------------
+
+# I3 — Policies are read-only
+
+Policies must never mutate execution state.
+
+Formal:
+
+policies/*
+  must_not_call:
+    executionLifecycle.*
+    stepManager.*
+    store.update()
+
+Allowed:
+
+executionState.get()
+
+Violation symptom:
+
+Policy side-effects.
+
+------------------------------------------------------------
+
+# I4 — Phases do not enforce decisions (v10.x)
+
+Phases may propose but not enforce global outcomes.
+
+Formal:
+
+Phase → PhaseResult
+Engine → ExecutionOutcome → applyOutcome
+
+Violation symptom:
+
+Phases triggering lifecycle transitions directly.
+
+------------------------------------------------------------
+
+# I5 — Engine is provider-agnostic
+
+Engine must not depend on:
+
+- LLM providers
+- Tool implementations
+- Domain logic
+
+Formal:
+
+engine/*
+  must_not_import:
+    providers/*
+    tools/*
+    capabilities/*
+
+Violation symptom:
+
+Engine tied to vendor or capability.
+
+------------------------------------------------------------
+
+# I6 — Capability isolation
+
+Capabilities must not depend on each other.
+
+Formal:
+
+capabilities/A must_not_import capabilities/B
+
+Interaction via kernel only (v11+).
+
+Violation symptom:
+
+Cross-capability coupling.
+
+------------------------------------------------------------
+
+# I7 — Decision normalization
+
+All decisions must become ExecutionOutcome.
+
+Formal:
+
+∀ decision_source:
+  must_be_adapted_to ExecutionOutcome
+
+Violation symptom:
+
+Multiple decision formats in engine.
+
+------------------------------------------------------------
+
+# I8 — Deterministic execution flow
+
+Given same inputs, execution path must be reproducible.
+
+Formal:
+
+f(input, state) → deterministic outcome
+
+Violation symptom:
+
+Non-reproducible behavior.
+
+------------------------------------------------------------
+
+# I9 — Observability completeness
+
+Every decision must be journaled.
+
+Formal:
+
+∀ outcome:
+  journal(entry)
+
+Violation symptom:
+
+Silent failures.
+
+------------------------------------------------------------
+
+# I10 — Layer boundaries enforced
+
+No upward or cross-layer imports.
+
+Formal:
+
+control → engine allowed
+engine → control forbidden
+
+policies → capabilities forbidden
+capabilities → policies forbidden
+
+Violation symptom:
+
+Layer leakage.
+
+------------------------------------------------------------
+
+# I11 — Control plane never mutates directly
+
+Controller produces outcomes.
+Engine applies them.
+
+Formal:
+
+controller/*
+  must_not_call lifecycle methods directly
+
+Violation symptom:
+
+Bypassing engine authority.
+
+------------------------------------------------------------
+
+# I12 — Scheduler does not execute logic
+
+Scheduler decides WHEN, never WHAT.
+
+Formal:
+
+scheduler/*
+  must_not_call:
+    pipeline.run()
+    brain.*
+
+Violation symptom:
+
+Scheduler becoming orchestrator.
+
+------------------------------------------------------------
+
+# I13 — No implicit state transitions
+
+All transitions must be explicit and observable.
+
+Violation symptom:
+
+State changes without journal.
+
+------------------------------------------------------------
+
+# I14 — First-deny-wins policy evaluation
+
+PolicyManager stops at first deny.
+
+Formal:
+
+∀ policies:
+  first(deny) → stop
+
+Violation symptom:
+
+Conflicting policy outcomes.
+
+------------------------------------------------------------
+
+# I15 — System must remain inspectable
+
+At any time, must be able to answer:
+
+- Why did this execution stop?
+- Who decided?
+- What rule triggered?
+
+Violation symptom:
+
+Unexplainable behavior.
+
+------------------------------------------------------------
+
+# Invariant Enforcement
+
+Each invariant must map to:
+
+- Fitness function (if testable)
+- ADR (origin)
+- Principle (justification)
+
+If invariant cannot be tested:
+
+Must be documented with reason.
+
+------------------------------------------------------------
+
+# Final Rule
+
+If invariant is broken:
+
+System correctness is undefined.
+
+Fix invariant.
+Not symptom.
+
+END
