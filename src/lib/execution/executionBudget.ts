@@ -14,7 +14,7 @@
 
 import type { ExecutionPolicy, ExecutionRecord } from "@/lib/platform/types";
 import { ExecutionStore } from "./store";
-import { DEFAULT_EXECUTION_POLICY } from "./policies";
+import { DEFAULT_EXECUTION_POLICY } from "./policyEnforcer";
 import { runtimeLog } from "@/lib/runtime-supervisor";
 
 // ── Budget State ────────────────────────────────────────────
