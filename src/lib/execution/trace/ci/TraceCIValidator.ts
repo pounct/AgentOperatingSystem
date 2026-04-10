@@ -1,12 +1,14 @@
 // ============================================================
 // Phoenix Trace CI Plugin — Validator (Orchestrator)
 //
-// Orchestrates CI trace validation: load → validate → replay → coverage.
+// Orchestrates CI trace validation:
+//   load → validate → replay → coverage (path) → coverage (graph)
 //
 // Pipeline:
 //   Sources.load() → TraceValidator.validate()
 //                   → ReplayEngine.replayAll()
-//                   → CoverageIndex.build()
+//                   → CoverageIndex.build()          (path coverage + CQI)
+//                   → CoverageGraphEngine.build()    (graph coverage + dead zones)
 //                   → aggregate
 //
 // Design rules:
@@ -14,17 +16,18 @@
 //   - ALWAYS fails hard: process.exit(1) on any violation
 //   - NEVER optional: no --skip flag, no silent mode
 //   - ALWAYS validates ALL rules on ALL traces
-//   - ALWAYS computes coverage (even when not failing on it)
+//   - ALWAYS computes coverage + graph (even when not failing)
 //
 // Reference: docs/phoenix-architecture-fitness-functions.md (#1-#10)
 //            docs/phoenix-contribution-constitution.md (Article 6)
-//            docs/phoenix-invariants.md (I18: coverage completeness)
+//            docs/phoenix-invariants.md (I18: coverage, I19: graph)
 // ============================================================
 
 import type { TraceEvent } from "../validator/types";
 import { TraceValidator } from "../validator/TraceValidator";
 import { ReplayEngine } from "../replay/ReplayEngine";
 import { CoverageIndex } from "../coverage/CoverageIndex";
+import { CoverageGraphEngine } from "../coverage/graph/CoverageGraphEngine";
 import type {
   TraceCIConfig,
   TraceCIResult,
@@ -38,13 +41,14 @@ import { DEFAULT_CI_CONFIG } from "./types";
  *
  * Loads traces from configured sources, validates each trace
  * structurally, replays each trace for anomaly detection,
- * computes coverage index, and aggregates results.
+ * computes path coverage + graph coverage, and aggregates results.
  *
  * This is the mechanical enforcement of:
- *   - Invariant Catalog (I1-I17)
+ *   - Invariant Catalog (I1-I19)
  *   - Trace Spec (event structure, ordering, completeness)
  *   - Failure Model (allowed/forbidden failure modes)
  *   - Coverage Index (I18: completeness measurement)
+ *   - Coverage Graph (I19: structural analysis)
  *
  * @example
  * ```ts
@@ -55,7 +59,8 @@ import { DEFAULT_CI_CONFIG } from "./types";
  *
  * const result = await ci.run();
  * if (!result.passed) process.exit(1);
- * console.log(result.coverage); // CoverageReport
+ * console.log(result.coverage);       // CoverageReport (path + CQI)
+ * console.log(result.graphCoverage);  // CoverageGraphReport (states + transitions)
  * ```
  */
 export class TraceCIValidator {
@@ -63,6 +68,7 @@ export class TraceCIValidator {
   private readonly config: Required<TraceCIConfig>;
   private readonly validator: TraceValidator;
   private readonly coverageIndex: CoverageIndex;
+  private readonly graphEngine: CoverageGraphEngine;
 
   /**
    * Create a CI trace validator.
@@ -82,6 +88,7 @@ export class TraceCIValidator {
     this.coverageIndex = new CoverageIndex({
       minCoverageRatio: this.config.minCoverageRatio,
     });
+    this.graphEngine = new CoverageGraphEngine();
   }
 
   /**
@@ -93,10 +100,11 @@ export class TraceCIValidator {
    *   3. Collect errors and anomalies
    *
    * After all traces:
-   *   4. Compute coverage index (CoverageIndex)
-   *   5. Check coverage threshold if configured
+   *   4. Compute path coverage + CQI (CoverageIndex)
+   *   5. Compute graph coverage (CoverageGraphEngine)
+   *   6. Check coverage threshold if configured
    *
-   * @returns Aggregated CI result with coverage report
+   * @returns Aggregated CI result with coverage + graph reports
    */
   async run(): Promise<TraceCIResult> {
     const start = performance.now();
@@ -196,7 +204,7 @@ export class TraceCIValidator {
   }
 
   /**
-   * Build aggregated CI result with coverage.
+   * Build aggregated CI result with coverage + graph.
    */
   private buildResult(
     results: TraceCIValidation[],
@@ -210,6 +218,9 @@ export class TraceCIValidator {
 
     // Compute coverage from valid traces
     const coverage = this.coverageIndex.build(validTraces);
+
+    // Compute graph coverage from valid traces
+    const graphCoverage = this.graphEngine.build(validTraces);
 
     // Check coverage threshold
     let passed = failedTraces === 0;
@@ -227,6 +238,7 @@ export class TraceCIValidator {
       totalAnomalies,
       durationMs: Math.round(performance.now() - start),
       coverage,
+      graphCoverage,
     };
   }
 }

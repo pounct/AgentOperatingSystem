@@ -1318,3 +1318,33 @@ Stage Summary:
 - CQI prevents false confidence: weighted by severity (HIGH×3, MED×2, LOW×1)
 - Phoenix can now answer: "Which behaviors have NEVER been observed?" — the model itself
 - All defensive documents updated: 18 invariants, 21 constitution articles
+
+---
+Task ID: coverage-graph-v2
+Agent: Main Orchestrator
+Task: Coverage Graph Engine v2 — state machine coverage + dead zone detection
+
+Work Log:
+- Created `coverage/graph/types.ts` — Transition, GraphEdge, GraphNode, ExpectedTransition, DeadZone, GraphMetrics, CoverageGraph, CoverageGraphReport
+- Created `coverage/graph/transitionExtractor.ts` — extractTransitions(trace) with authority resolution. Terminal events use lastOutcome authority. Lifecycle init events = engine. Pause = engine.
+- Created `coverage/graph/expectedGraph.ts` — 5 states (START, RUNNING, PAUSED, COMPLETED, FAILED) + 9 expected transitions with authority and severity. Descriptions and severity lookup maps included.
+- Created `coverage/graph/CoverageGraphEngine.ts` — build(): extract → aggregate → nodes → edges → metrics → dead zones. Metrics: state coverage + transition coverage. Dead zones sorted by severity.
+- Created `coverage/graph/GraphReporter.ts` — reportGraphToConsole (states, transitions, dead zones), reportGraphToJSON, reportGraphSummary (one-line)
+- Created `coverage/graph/index.ts` — barrel exports
+- Updated main coverage/index.ts barrel — added `export * from "./graph"`
+- Updated ci/types.ts — added `graphCoverage: CoverageGraphReport | null` to TraceCIResult
+- Updated ci/TraceCIValidator.ts — integrated CoverageGraphEngine into CI pipeline (graph always computed)
+- Updated ci/TraceCIReporter.ts — console reporter includes graph coverage section
+- Added I19 (Graph completeness invariant) to docs/phoenix-invariants.md — ∀ state ∈ model: state ∈ visited ∪ dead; ∀ transition ∈ model: transition ∈ exercised ∪ dead. Critical difference from I18: I18 = paths, I19 = atomic edges.
+- Fixed authority resolution: execution.failed uses lastOutcome authority (policy/phase) not always engine. Terminal events only fall back to engine when no outcome exists.
+- Fixed expected graph: removed duplicate RUNNING→RUNNING(phase) self-loop entry (continue vs retry distinction is path-level, not graph-level)
+- Verified: 5/5 states (100%), 5/9 transitions (56%). All HIGH-severity transitions covered. 4 dead zones (2 MED, 2 LOW). Lint clean.
+
+Stage Summary:
+- Coverage Graph v2 operational: Phoenix is now structurally analyzable
+- Pipeline: Traces → Validate → Replay → Coverage (paths + CQI) → Graph (states + transitions + dead zones)
+- 5 new files in graph/, 4 existing files updated, 1 doc updated
+- Graph detects: dead states, dead transitions, authority-specific coverage gaps
+- I19 invariant: graph completeness is now non-negotiable
+- 19 invariants, 21 constitution articles
+- Phoenix = système analysable mathématiquement

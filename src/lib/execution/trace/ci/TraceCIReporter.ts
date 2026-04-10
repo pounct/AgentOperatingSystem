@@ -12,6 +12,7 @@
 
 import type { TraceCIResult, TraceCIValidation } from "./types";
 import { reportCoverageToConsole, reportCoverageSummary } from "../coverage/CoverageReporter";
+import { reportGraphToConsole, reportGraphSummary } from "../coverage/graph/GraphReporter";
 
 // ── Console Reporter ──────────────────────────────────────
 
@@ -66,6 +67,12 @@ export function reportToConsole(result: TraceCIResult): string {
   if (result.coverage) {
     lines.push("");
     lines.push(reportCoverageToConsole(result.coverage));
+  }
+
+  // Graph coverage report
+  if (result.graphCoverage) {
+    lines.push("");
+    lines.push(reportGraphToConsole(result.graphCoverage));
   }
 
   return lines.join("\n");

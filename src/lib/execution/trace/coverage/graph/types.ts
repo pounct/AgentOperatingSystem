@@ -1,0 +1,173 @@
+// ============================================================
+// Phoenix Trace Coverage Graph — Types
+//
+// State machine coverage model.
+// Measures which states and transitions have been exercised.
+//
+// Unlike path-based coverage (v1), graph coverage decomposes
+// execution into atomic transitions between states.
+//
+// This enables detection of:
+//   - Dead states (reachable in theory, never reached in practice)
+//   - Dead transitions (possible but never exercised)
+//   - Hot transitions (frequently exercised — potential bottlenecks)
+//
+// Design rules:
+//   - Derived from TraceEvent[] only (no runtime coupling)
+//   - States are abstract (no business semantics)
+//   - Transitions are directional (from → to)
+//   - Authority is captured (who triggered the transition)
+//
+// Reference: docs/phoenix-invariants.md (I19: graph completeness)
+// ============================================================
+
+// ── Transition ────────────────────────────────────────────
+
+/**
+ * A directed transition between two execution states.
+ *
+ * Transitions are the atomic unit of graph coverage.
+ * Each transition records:
+ *   - Which state was left (from)
+ *   - Which state was entered (to)
+ *   - Who authorized it (authority)
+ *   - How many times it was observed (count)
+ *
+ * @example
+ * ```ts
+ * { from: "RUNNING", to: "PAUSED", authority: "engine", count: 3 }
+ * ```
+ */
+export interface Transition {
+  /** Source state (uppercase) */
+  from: string;
+  /** Target state (uppercase) */
+  to: string;
+  /** Who authorized this transition (policy, phase, engine, or system) */
+  authority: string;
+  /** Number of times this transition was observed */
+  count: number;
+}
+
+/**
+ * A directed edge in the coverage graph (without authority).
+ *
+ * Used for transition coverage metrics that ignore who triggered it.
+ */
+export interface GraphEdge {
+  from: string;
+  to: string;
+  count: number;
+}
+
+/**
+ * A node in the coverage graph (state).
+ */
+export interface GraphNode {
+  /** State name (uppercase) */
+  state: string;
+  /** Number of times this state was visited */
+  visits: number;
+  /** Whether this state was ever reached */
+  reached: boolean;
+}
+
+// ── Expected Transition ───────────────────────────────────
+
+/**
+ * An expected transition in the execution state machine.
+ *
+ * Defined manually (v1), similar to EXPECTED_PATHS.
+ * Coverage graph compares observed transitions against expected.
+ *
+ * @param from - Source state
+ * @param to - Target state
+ * @param authority - Expected authority (or "*" for any)
+ * @param description - What this transition represents
+ * @param severity - Risk if this transition is never exercised
+ */
+export interface ExpectedTransition {
+  from: string;
+  to: string;
+  authority: string; // "*" = any authority
+  description: string;
+  severity: "low" | "medium" | "high";
+}
+
+// ── Dead Zone ─────────────────────────────────────────────
+
+/**
+ * A state or transition that exists in the model but was never observed.
+ *
+ * Dead zones indicate:
+ *   - Untested control flow
+ *   - Potentially unreachable code paths
+ *   - Missing trace fixtures
+ *
+ * Two types:
+ *   - "state": a state never visited
+ *   - "transition": a transition never exercised
+ */
+export interface DeadZone {
+  type: "state" | "transition";
+  /** State name (for state type) or "FROM → TO" (for transition type) */
+  id: string;
+  description: string;
+  severity: "low" | "medium" | "high";
+}
+
+// ── Coverage Graph Metrics ────────────────────────────────
+
+/**
+ * Graph-level coverage metrics.
+ *
+ * @param stateCoverage     - visited_states / total_expected_states
+ * @param transitionCoverage - exercised_transitions / total_expected_transitions
+ * @param visitedStates      - Number of states actually visited
+ * @param totalStates        - Total expected states
+ * @param visitedTransitions - Number of transitions actually exercised
+ * @param totalTransitions   - Total expected transitions
+ */
+export interface GraphMetrics {
+  stateCoverage: number;
+  transitionCoverage: number;
+  visitedStates: number;
+  totalStates: number;
+  visitedTransitions: number;
+  totalTransitions: number;
+}
+
+// ── Coverage Graph ────────────────────────────────────────
+
+/**
+ * The full coverage graph: states + transitions + dead zones.
+ *
+ * @param nodes - All expected states with visit data
+ * @param transitions - All observed transitions with counts
+ * @param edges - Aggregated transitions (authority-agnostic)
+ * @param metrics - Coverage percentages
+ * @param deadZones - States/transitions never observed
+ */
+export interface CoverageGraph {
+  nodes: GraphNode[];
+  transitions: Transition[];
+  edges: GraphEdge[];
+  metrics: GraphMetrics;
+  deadZones: DeadZone[];
+}
+
+// ── Coverage Graph Report ─────────────────────────────────
+
+/**
+ * Complete graph coverage report.
+ *
+ * Produced by CoverageGraphEngine.build().
+ * Contains both path-based and graph-based coverage data.
+ *
+ * @param graph - The coverage graph with states, transitions, metrics
+ * @param totalTraces - Number of traces analyzed
+ */
+export interface CoverageGraphReport {
+  totalTraces: number;
+  graph: CoverageGraph;
+}

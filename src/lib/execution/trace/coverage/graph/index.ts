@@ -1,0 +1,46 @@
+// ============================================================
+// Phoenix Trace Coverage Graph — Barrel Exports
+//
+// Central access point for graph-based coverage:
+//   - Types:      CoverageGraph, Transition, GraphNode, GraphEdge
+//   - Extractor:  trace → transitions
+//   - Expected:   state machine definition
+//   - Engine:     traces → coverage graph report
+//
+// Pipeline:
+//   Traces → extractTransitions() → CoverageGraphEngine.build() → graph
+//
+// Reference: docs/phoenix-invariants.md (I19: graph completeness)
+// ============================================================
+
+export type {
+  Transition,
+  GraphEdge,
+  GraphNode,
+  ExpectedTransition,
+  DeadZone,
+  GraphMetrics,
+  CoverageGraph,
+  CoverageGraphReport,
+} from "./types";
+
+export {
+  extractTransitions,
+  extractTransitionsFromTraces,
+  aggregateTransitions,
+} from "./transitionExtractor";
+
+export {
+  EXPECTED_STATES,
+  EXPECTED_TRANSITIONS,
+  TRANSITION_DESCRIPTIONS,
+  TRANSITION_SEVERITY,
+} from "./expectedGraph";
+
+export { CoverageGraphEngine } from "./CoverageGraphEngine";
+
+export {
+  reportGraphToConsole,
+  reportGraphToJSON,
+  reportGraphSummary,
+} from "./GraphReporter";

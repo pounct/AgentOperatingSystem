@@ -16,6 +16,7 @@
 
 import type { TraceEvent } from "../validator/types";
 import type { CoverageReport } from "../coverage/types";
+import type { CoverageGraphReport } from "../coverage/graph/types";
 
 // ── CI Configuration ──────────────────────────────────────
 
@@ -106,4 +107,6 @@ export interface TraceCIResult {
   durationMs: number;
   /** Coverage analysis report (always computed, not part of pass/fail by default) */
   coverage: CoverageReport | null;
+  /** Graph coverage report (always computed, structural analysis) */
+  graphCoverage: CoverageGraphReport | null;
 }

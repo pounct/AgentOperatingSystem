@@ -357,6 +357,53 @@ EXPECTED_PATHS is manual. If a path is forgotten, the system is
 
 ------------------------------------------------------------
 
+# I19 — Graph completeness invariant
+
+Every state and transition in the execution state machine
+is either observed in a valid trace, or explicitly declared
+as a dead zone.
+
+Formal:
+
+∀ state ∈ state_machine:
+  state ∈ visited_states ∪ declared_dead
+
+∀ transition ∈ transition_set:
+  transition ∈ exercised_transitions ∪ declared_dead
+
+Implication:
+
+- Dead state → detected (state never reached)
+- Dead transition → detected (edge never exercised)
+- Silent branch → impossible (graph is exhaustive)
+
+Critical difference from I18:
+
+I18 measures complete execution scenarios (paths).
+I19 measures atomic transitions (edges).
+A path may be covered while its constituent transitions
+reveal dead zones that path coverage misses.
+
+Example:
+
+Path "START → RUNNING → FAILED" may cover RUNNING → FAILED
+but never distinguish policy vs phase vs engine authority.
+Graph coverage catches this granularity.
+
+Enforced by:
+
+CoverageGraphEngine (state + transition analysis)
+EXPECTED_TRANSITIONS (manual curation — v1)
+EXPECTED_STATES (state machine definition)
+
+Danger:
+
+Same as I18: manual curation can miss transitions.
+Mitigated by Constitution Article 21 and the fact that
+graph coverage decomposes paths into smaller, more testable units.
+
+------------------------------------------------------------
+
 # Invariant Enforcement
 
 Each invariant must map to:
