@@ -303,3 +303,78 @@ export interface MinimizationResult {
   reduction: number;
   coveragePreserved: boolean;
 }
+
+// ── Model Drift Types ──────────────────────────────────────
+
+/**
+ * Severity of a model drift detection.
+ *
+ * Drift severity indicates risk level:
+ *   - critical: The model fundamentally misrepresents behavior.
+ *     New state or core transition not modeled.
+ *   - high: Significant path or transition not in expected set.
+ *     The system follows a control flow the model doesn't predict.
+ *   - low: Minor variation within modeled states (e.g. same edge,
+ *     different authority nuance).
+ */
+export type DriftSeverity = "critical" | "high" | "low";
+
+/**
+ * A single model drift detection.
+ *
+ * A drift occurs when an observed trace contains behavior NOT
+ * in the expected model. The system is correct (passes validator),
+ * but the model is incomplete.
+ *
+ * Three types:
+ *   - "path": observed path signature not in EXPECTED_PATHS
+ *   - "transition": observed transition not in EXPECTED_TRANSITIONS
+ *   - "state": observed state not in EXPECTED_STATES
+ *
+ * @param type      - What drifted (path, transition, or state)
+ * @param id        - The drifted item's identifier
+ * @param source    - Which trace produced this drift (executionId)
+ * @param severity  - Risk level of this drift
+ * @param description - Human-readable explanation
+ */
+export interface DriftDetection {
+  type: "path" | "transition" | "state";
+  id: string;
+  source: string;
+  severity: DriftSeverity;
+  description: string;
+}
+
+/**
+ * Result of model drift analysis.
+ *
+ * Produced by ModelDriftDetector.analyze().
+ * Compares observed traces against the expected model.
+ *
+ * Drift = observed but not expected.
+ * Coverage = expected but not observed.
+ * These are orthogonal directions.
+ *
+ * @param drifts          - All drift detections
+ * @param driftCount      - Total number of drift detections
+ * @param pathDrifts      - Observed paths not in expected set
+ * @param transitionDrifts - Observed transitions not in expected set
+ * @param stateDrifts     - Observed states not in expected set
+ * @param aligned         - Whether all observations match the model
+ * @param totalTraces     - Number of traces analyzed
+ * @param modelPaths      - Number of expected paths
+ * @param modelTransitions - Number of expected transitions
+ * @param modelStates     - Number of expected states
+ */
+export interface DriftResult {
+  drifts: DriftDetection[];
+  driftCount: number;
+  pathDrifts: DriftDetection[];
+  transitionDrifts: DriftDetection[];
+  stateDrifts: DriftDetection[];
+  aligned: boolean;
+  totalTraces: number;
+  modelPaths: number;
+  modelTransitions: number;
+  modelStates: number;
+}

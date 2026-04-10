@@ -16,7 +16,7 @@
 
 import type { TraceEvent } from "../validator/types";
 import type { CoverageReport } from "../coverage/types";
-import type { CoverageGraphReport } from "../coverage/graph/types";
+import type { CoverageGraphReport, DriftResult } from "../coverage/graph/types";
 
 // ── CI Configuration ──────────────────────────────────────
 
@@ -27,12 +27,14 @@ import type { CoverageGraphReport } from "../coverage/graph/types";
  * @param failOnAnomaly    - Treat replay anomalies as failures (default: true)
  * @param failOnLowCoverage - Fail if coverage below threshold (default: false)
  * @param minCoverageRatio  - Minimum coverage ratio to pass (default: 0.5)
+ * @param failOnDrift      - Fail if model drift detected (default: false, report only)
  */
 export interface TraceCIConfig {
   failOnFirstError?: boolean;
   failOnAnomaly?: boolean;
   failOnLowCoverage?: boolean;
   minCoverageRatio?: number;
+  failOnDrift?: boolean;
 }
 
 /** Defaults for CI configuration */
@@ -41,6 +43,7 @@ export const DEFAULT_CI_CONFIG: Required<TraceCIConfig> = {
   failOnAnomaly: true,
   failOnLowCoverage: false,
   minCoverageRatio: 0.5,
+  failOnDrift: false,
 };
 
 // ── Trace Source Interface ────────────────────────────────
@@ -109,4 +112,6 @@ export interface TraceCIResult {
   coverage: CoverageReport | null;
   /** Graph coverage report (always computed, structural analysis) */
   graphCoverage: CoverageGraphReport | null;
+  /** Model drift report (always computed, informational by default) */
+  drift: DriftResult | null;
 }

@@ -13,6 +13,7 @@
 import type { TraceCIResult, TraceCIValidation } from "./types";
 import { reportCoverageToConsole, reportCoverageSummary } from "../coverage/CoverageReporter";
 import { reportGraphToConsole, reportGraphSummary } from "../coverage/graph/GraphReporter";
+import { reportDriftToConsole, reportDriftSummary } from "../coverage/graph/DriftReporter";
 
 // ── Console Reporter ──────────────────────────────────────
 
@@ -73,6 +74,12 @@ export function reportToConsole(result: TraceCIResult): string {
   if (result.graphCoverage) {
     lines.push("");
     lines.push(reportGraphToConsole(result.graphCoverage));
+  }
+
+  // Model drift report
+  if (result.drift) {
+    lines.push("");
+    lines.push(reportDriftToConsole(result.drift));
   }
 
   return lines.join("\n");
@@ -137,6 +144,10 @@ export function getFailureMessage(result: TraceCIResult): string {
     .map((r) => r.traceId);
 
   if (failedIds.length === 0) {
+    // Failed due to model drift
+    if (result.drift && !result.drift.aligned) {
+      return `Model drift detected: ${result.drift.driftCount} drift(s) — ${reportDriftSummary(result.drift)}`;
+    }
     // Failed due to coverage threshold
     if (result.coverage) {
       const ratio = result.coverage.coverage.ratio;

@@ -443,6 +443,62 @@ Constitution Article 23 (minimal suite discipline)
 
 ------------------------------------------------------------
 
+# I21 — Model alignment invariant
+
+Every observed behavior must be predicted by the model.
+
+If a valid trace contains a path, transition, or state
+not in the expected set, the model is INCOMPLETE.
+
+Formal:
+
+∀ observed_trace:
+  path_signature ∈ expected_paths
+  ∧ transitions ⊆ expected_transitions
+  ∧ states ⊆ expected_states
+
+Direction:
+
+I18 (coverage) asks: expected → observed (is the model tested?)
+I21 (alignment) asks: observed → expected (is the model complete?)
+
+These are ORTHOGONAL. A system can have:
+- High coverage, high drift: testing an incomplete model
+- Low coverage, low drift: model is accurate but untested
+- High coverage, low drift: ideal state
+- Low coverage, high drift: worst state
+
+Critical insight:
+
+Coverage measures CONFIDENCE in the model.
+Drift measures ACCURACY of the model.
+
+A system with 100% coverage but model drift is:
+"Perfectly testing an incomplete model."
+
+This is the most dangerous state because the false confidence
+from high coverage masks the fact that the model doesn't
+represent reality.
+
+Implication:
+
+- New behavior not in model → detected immediately
+- Model becomes the reference → validated against reality
+- "We think it works" → replaced by "we measured both directions"
+
+Severity:
+
+- State drift: CRITICAL (new dimension of behavior)
+- Transition drift: HIGH (unmodeled state change)
+- Path drift: HIGH (unmodeled execution scenario)
+
+Enforced by:
+
+ModelDriftDetector (drift detection)
+Constitution Article 24 (model alignment discipline)
+
+------------------------------------------------------------
+
 # Invariant Enforcement
 
 Each invariant must map to:

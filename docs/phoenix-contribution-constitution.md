@@ -511,6 +511,81 @@ Contributors hesitate to remove "test files" even when redundant.
 
 ------------------------------------------------------------
 
+# Article 24 — The Model Alignment Rule
+
+The model must reflect reality. Not the other way around.
+
+If a valid trace contains behavior not in the model:
+
+Either:
+
+1. The model is incomplete → update it
+2. The behavior is a bug → fix the system
+
+Never:
+
+3. Ignore the observation
+4. Silence the detector
+
+Formal:
+
+∀ observed_trace:
+  path_signature ∈ expected_paths
+  ∧ transitions ⊆ expected_transitions
+  ∧ states ⊆ expected_states
+
+Otherwise:
+
+  MODEL_DRIFT_DETECTED
+  → investigation required
+  → model update OR system fix
+  → never ignore
+
+Why:
+
+Coverage (I18) asks "is the model tested?"
+Drift (I21) asks "is the model real?"
+
+A system with 100% coverage but model drift is:
+"Perfectly testing an incomplete model."
+
+This is the most dangerous state because:
+- High coverage creates false confidence
+- The model becomes a self-referential echo chamber
+- Tests pass but don't represent reality
+
+The detector prevents this by checking the REVERSE direction:
+not "what don't we test?" but "what don't we know we do?"
+
+Severity:
+
+- Unmodeled state → CRITICAL (new dimension of behavior)
+- Unmodeled transition → HIGH (unmodeled state change)
+- Unmodeled path → HIGH (unmodeled execution scenario)
+
+Enforced by:
+
+ModelDriftDetector (drift detection in CI)
+I21 (model alignment invariant)
+
+Discipline:
+
+When drift is detected:
+
+1. Determine if the behavior is legitimate
+2. If legitimate: update EXPECTED_PATHS / EXPECTED_TRANSITIONS / EXPECTED_STATES
+3. If illegitimate: investigate and fix the source of the unexpected behavior
+4. If unsure: block merge until resolved
+
+Consequence of violation:
+
+The model slowly diverges from reality.
+Coverage numbers become meaningless.
+CI passes while the system behaves in ways nobody predicted.
+Production incidents emerge from "unmodeled behavior."
+
+------------------------------------------------------------
+
 # Contribution Checklist
 
 Before PR:

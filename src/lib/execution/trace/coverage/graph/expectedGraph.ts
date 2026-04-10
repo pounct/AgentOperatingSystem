@@ -69,7 +69,14 @@ export const EXPECTED_TRANSITIONS: readonly ExpectedTransition[] = [
     from: "RUNNING",
     to: "COMPLETED",
     authority: "engine",
-    description: "Execution completes successfully",
+    description: "Execution completes successfully (engine decides)",
+    severity: "high",
+  },
+  {
+    from: "RUNNING",
+    to: "COMPLETED",
+    authority: "phase",
+    description: "Phase signals execution complete (all work done)",
     severity: "high",
   },
 

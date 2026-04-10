@@ -8,14 +8,16 @@
 //   - Engine:     traces → coverage graph report
 //   - Generator:  dead zones → fixture traces
 //   - Minimizer:  fixtures → essential/redundant classification
+//   - Drift:      traces → model alignment check
 //
 // Pipeline:
 //   Traces → extractTransitions() → CoverageGraphEngine.build() → graph
 //   DeadZones → DeadZoneFixtureGenerator.generateAll() → fixtures
 //   Fixtures → TraceMinimizer.analyze() → minimal set
+//   Traces   → ModelDriftDetector.analyze() → drift report
 //
-// Reference: docs/phoenix-invariants.md (I19: graph completeness)
-//            docs/phoenix-contribution-constitution.md (Article 23)
+// Reference: docs/phoenix-invariants.md (I19: graph, I21: alignment)
+//            docs/phoenix-contribution-constitution.md (Article 23, 24)
 // ============================================================
 
 export type {
@@ -33,6 +35,9 @@ export type {
   FixtureContribution,
   CoverageSnapshot,
   MinimizationResult,
+  DriftSeverity,
+  DriftDetection,
+  DriftResult,
 } from "./types";
 
 export {
@@ -65,3 +70,11 @@ export {
   reportMinimizationToJSON,
   reportMinimizationSummary,
 } from "./MinimizerReporter";
+
+export { ModelDriftDetector } from "./ModelDriftDetector";
+
+export {
+  reportDriftToConsole,
+  reportDriftToJSON,
+  reportDriftSummary,
+} from "./DriftReporter";

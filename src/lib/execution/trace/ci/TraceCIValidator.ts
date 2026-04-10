@@ -2,13 +2,14 @@
 // Phoenix Trace CI Plugin — Validator (Orchestrator)
 //
 // Orchestrates CI trace validation:
-//   load → validate → replay → coverage (path) → coverage (graph)
+//   load → validate → replay → coverage (path) → coverage (graph) → drift
 //
 // Pipeline:
 //   Sources.load() → TraceValidator.validate()
 //                   → ReplayEngine.replayAll()
 //                   → CoverageIndex.build()          (path coverage + CQI)
 //                   → CoverageGraphEngine.build()    (graph coverage + dead zones)
+//                   → ModelDriftDetector.analyze()   (model alignment check)
 //                   → aggregate
 //
 // Design rules:
@@ -16,11 +17,11 @@
 //   - ALWAYS fails hard: process.exit(1) on any violation
 //   - NEVER optional: no --skip flag, no silent mode
 //   - ALWAYS validates ALL rules on ALL traces
-//   - ALWAYS computes coverage + graph (even when not failing)
+//   - ALWAYS computes coverage + graph + drift (even when not failing)
 //
 // Reference: docs/phoenix-architecture-fitness-functions.md (#1-#10)
 //            docs/phoenix-contribution-constitution.md (Article 6)
-//            docs/phoenix-invariants.md (I18: coverage, I19: graph)
+//            docs/phoenix-invariants.md (I18: coverage, I19: graph, I21: drift)
 // ============================================================
 
 import type { TraceEvent } from "../validator/types";
@@ -28,6 +29,7 @@ import { TraceValidator } from "../validator/TraceValidator";
 import { ReplayEngine } from "../replay/ReplayEngine";
 import { CoverageIndex } from "../coverage/CoverageIndex";
 import { CoverageGraphEngine } from "../coverage/graph/CoverageGraphEngine";
+import { ModelDriftDetector } from "../coverage/graph/ModelDriftDetector";
 import type {
   TraceCIConfig,
   TraceCIResult,
@@ -41,26 +43,30 @@ import { DEFAULT_CI_CONFIG } from "./types";
  *
  * Loads traces from configured sources, validates each trace
  * structurally, replays each trace for anomaly detection,
- * computes path coverage + graph coverage, and aggregates results.
+ * computes path coverage + graph coverage + model drift, and
+ * aggregates results.
  *
  * This is the mechanical enforcement of:
- *   - Invariant Catalog (I1-I19)
+ *   - Invariant Catalog (I1-I21)
  *   - Trace Spec (event structure, ordering, completeness)
  *   - Failure Model (allowed/forbidden failure modes)
  *   - Coverage Index (I18: completeness measurement)
  *   - Coverage Graph (I19: structural analysis)
+ *   - Model Drift (I21: model alignment)
  *
  * @example
  * ```ts
  * const ci = new TraceCIValidator({
  *   sources: [new FixtureTraceSource("tests/fixtures/traces")],
  *   failOnLowCoverage: true,
+ *   failOnDrift: true,
  * });
  *
  * const result = await ci.run();
  * if (!result.passed) process.exit(1);
  * console.log(result.coverage);       // CoverageReport (path + CQI)
  * console.log(result.graphCoverage);  // CoverageGraphReport (states + transitions)
+ * console.log(result.drift);          // DriftResult (model alignment)
  * ```
  */
 export class TraceCIValidator {
@@ -69,6 +75,7 @@ export class TraceCIValidator {
   private readonly validator: TraceValidator;
   private readonly coverageIndex: CoverageIndex;
   private readonly graphEngine: CoverageGraphEngine;
+  private readonly driftDetector: ModelDriftDetector;
 
   /**
    * Create a CI trace validator.
@@ -78,6 +85,7 @@ export class TraceCIValidator {
    * @param config.failOnAnomaly    - Treat replay anomalies as failures (default: true)
    * @param config.failOnLowCoverage - Fail if coverage below threshold (default: false)
    * @param config.minCoverageRatio  - Min coverage ratio when failOnLowCoverage (default: 0.5)
+   * @param config.failOnDrift      - Fail if model drift detected (default: false, report only)
    */
   constructor(config: {
     sources: TraceSource[];
@@ -89,6 +97,7 @@ export class TraceCIValidator {
       minCoverageRatio: this.config.minCoverageRatio,
     });
     this.graphEngine = new CoverageGraphEngine();
+    this.driftDetector = new ModelDriftDetector();
   }
 
   /**
@@ -102,9 +111,10 @@ export class TraceCIValidator {
    * After all traces:
    *   4. Compute path coverage + CQI (CoverageIndex)
    *   5. Compute graph coverage (CoverageGraphEngine)
-   *   6. Check coverage threshold if configured
+   *   6. Check model drift (ModelDriftDetector)
+   *   7. Check coverage threshold if configured
    *
-   * @returns Aggregated CI result with coverage + graph reports
+   * @returns Aggregated CI result with coverage + graph + drift reports
    */
   async run(): Promise<TraceCIResult> {
     const start = performance.now();
@@ -204,7 +214,7 @@ export class TraceCIValidator {
   }
 
   /**
-   * Build aggregated CI result with coverage + graph.
+   * Build aggregated CI result with coverage + graph + drift.
    */
   private buildResult(
     results: TraceCIValidation[],
@@ -222,10 +232,18 @@ export class TraceCIValidator {
     // Compute graph coverage from valid traces
     const graphCoverage = this.graphEngine.build(validTraces);
 
+    // Compute model drift from valid traces
+    const drift = this.driftDetector.analyze(validTraces);
+
     // Check coverage threshold
     let passed = failedTraces === 0;
     if (passed && this.config.failOnLowCoverage) {
       passed = this.coverageIndex.meetsThreshold(coverage);
+    }
+
+    // Check model drift (configurable: report-only by default, fail if configured)
+    if (passed && this.config.failOnDrift && !drift.aligned) {
+      passed = false;
     }
 
     return {
@@ -239,6 +257,7 @@ export class TraceCIValidator {
       durationMs: Math.round(performance.now() - start),
       coverage,
       graphCoverage,
+      drift,
     };
   }
 }

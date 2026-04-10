@@ -1445,3 +1445,56 @@ Stage Summary:
 - CI integration: informational report, never blocks builds
 - Governance: Article 23 (minimal suite) + Invariant I20 (minimal spanning set)
 - System loop now complete: Validate → Cover → Detect Gaps → Generate → Minimize
+
+---
+Task ID: model-drift-detector-i21
+Agent: Main Orchestrator
+Task: Model Drift Detector (I21) — detect when observed traces diverge from expected model
+
+Work Log:
+- Designed drift detection as the REVERSE of coverage:
+  - Coverage (I18): expected → observed ("Is the model tested?")
+  - Drift (I21): observed → expected ("Is the model complete?")
+- Added 3 types to `src/lib/execution/trace/coverage/graph/types.ts`:
+  - `DriftSeverity`: critical | high | low
+  - `DriftDetection`: type (path|transition|state), id, source, severity, description
+  - `DriftResult`: aggregated drift analysis with aligned boolean
+- Implemented `ModelDriftDetector` class in `src/lib/execution/trace/coverage/graph/ModelDriftDetector.ts`:
+  - `analyze(traces)`: 3-phase detection (path drift, transition drift, state drift)
+  - Transition drift with severity: CRITICAL for unmodeled edge, HIGH for unmodeled authority
+  - Wildcard support: expected transitions with authority "*" match any authority
+  - Deduplication: same drift across multiple traces reported once
+- Implemented `DriftReporter` in `src/lib/execution/trace/coverage/graph/DriftReporter.ts`:
+  - `reportDriftToConsole()`: detailed report with remediation steps
+  - `reportDriftToJSON()`: structured output
+  - `reportDriftSummary()`: one-line summary
+- Updated CI pipeline:
+  - Added `failOnDrift` config to TraceCIConfig (default: false, report-only)
+  - Integrated drift detection into TraceCIValidator.buildResult()
+  - Updated TraceCIReporter to show drift report and drift failure message
+  - Updated CI types.ts with DriftResult in TraceCIResult
+- Updated barrel exports in `src/lib/execution/trace/coverage/graph/index.ts`
+- Added Article 24 to `docs/phoenix-contribution-constitution.md`:
+  - "The Model Alignment Rule"
+  - Formal: `∀ observed_trace: path ∈ expected ∧ transitions ⊆ expected ∧ states ⊆ expected`
+  - Key insight: "Coverage measures CONFIDENCE. Drift measures ACCURACY."
+- Added Invariant I21 to `docs/phoenix-invariants.md`:
+  - "Model alignment invariant"
+  - Orthogonality matrix: High cov + High drift = "testing an incomplete model"
+  - Severity: state drift CRITICAL, transition drift HIGH, path drift HIGH
+- FIRST DRIFT DETECTED AND RESOLVED:
+  - Running CI detected: `RUNNING → COMPLETED (phase)` not in expected transitions
+  - The model only had `RUNNING → COMPLETED (engine)` — missed phase-authority completion
+  - Updated `expectedGraph.ts`: added new expected transition
+  - Result: transitions 8/9→9/10 (89%→90%), drift 1→0, model aligned
+- Lint: clean (zero errors, zero warnings)
+
+Stage Summary:
+- Model Drift Detector (I21) fully operational
+- First real drift detected and model corrected (RUNNING → COMPLETED phase authority)
+- Three detection dimensions: paths, transitions, states
+- Severity levels: CRITICAL (new state), HIGH (new transition/authority), HIGH (new path)
+- CI integration: report-only by default, configurable to fail-on-drift
+- Governance: Article 24 (model alignment) + Invariant I21 (alignment invariant)
+- System now guarantees: "Everything I do is either modeled or flagged"
+- Complete CI pipeline: Validate → Replay → Cover → Graph → Drift → Minimize
