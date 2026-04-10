@@ -466,6 +466,51 @@ Debugging becomes archaeology instead of engineering.
 
 ------------------------------------------------------------
 
+# Article 23 — The Minimal Suite Discipline
+
+The fixture suite must contain no redundant fixtures.
+
+A fixture is redundant if removing it does not reduce coverage
+on any dimension: transitions, states, or path signatures.
+
+Formal:
+
+∀ fixture ∈ suite:
+  fixture ∈ essential ∨
+  coverage(suite \ {fixture}) = coverage(suite)
+
+Where essential means the fixture contributes at least one
+unique coverage item not provided by any other fixture.
+
+Why:
+
+Redundant fixtures create:
+- False confidence (suite looks larger than it is)
+- Slower CI (processing unnecessary traces)
+- Maintenance burden (updating fixtures that add nothing)
+- Noise in coverage reports (inflated trace counts)
+
+The fixture suite is not a collection.
+It is a minimal spanning set over the coverage space.
+
+Adding a fixture without adding coverage is entropy.
+Removing a fixture without losing coverage is hygiene.
+
+Enforced by:
+
+TraceMinimizer (detects redundancy)
+CI trace:minimize command (reports essential/redundant)
+I20 (minimal suite invariant)
+
+Consequence of violation:
+
+Suite grows unboundedly with each new dead zone fix.
+CI time increases linearly with fixture count.
+Coverage numbers become misleading (high count, low information).
+Contributors hesitate to remove "test files" even when redundant.
+
+------------------------------------------------------------
+
 # Contribution Checklist
 
 Before PR:

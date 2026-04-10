@@ -1397,3 +1397,51 @@ Stage Summary:
 - 1 conceptual dead zone correctly identified with explanation
 - Lifecycle validator extended for paused → failed transition
 - Self-improving loop: CI detects dead zones → generator produces fixtures → coverage increases
+
+---
+Task ID: trace-minimizer-v1
+Agent: Main Orchestrator
+Task: Trace Minimizer v1 — fixture redundancy detection and removal
+
+Work Log:
+- Analyzed existing coverage system: 7 valid fixtures, 7 unique paths, 89% transitions
+- Designed minimization algorithm: for each fixture, compute unique contributions (transitions, paths, states)
+- Added 3 new types to `src/lib/execution/trace/coverage/graph/types.ts`:
+  - `FixtureContribution`: per-fixture coverage analysis with uniqueness
+  - `CoverageSnapshot`: before/after coverage comparison
+  - `MinimizationResult`: essential vs redundant classification
+- Implemented `TraceMinimizer` class in `src/lib/execution/trace/coverage/graph/TraceMinimizer.ts`:
+  - `analyze(inputs)`: extracts coverage per fixture, computes frequency maps, classifies essential/redundant
+  - Closure property verified: essential set coverage >= full set coverage
+  - Multi-dimensional analysis: transitions (graph), paths (index), states
+- Implemented `MinimizerReporter` in `src/lib/execution/trace/coverage/graph/MinimizerReporter.ts`:
+  - `reportMinimizationToConsole()`: detailed report with unique contributions
+  - `reportMinimizationToJSON()`: structured output
+  - `reportMinimizationSummary()`: one-line summary
+- Implemented CLI: `src/lib/execution/trace/ci/minimize.ts`:
+  - Loads fixtures with filenames, validates, runs minimizer
+  - Read-only by default; `--write` flag to delete redundant fixtures
+- Integrated minimization into CI runner (`run.ts`):
+  - Informational report appended to CI output (never affects pass/fail)
+- Updated barrel exports in `src/lib/execution/trace/coverage/graph/index.ts`:
+  - Added TraceMinimizer, MinimizerReporter, and new types
+- Added Article 23 to `docs/phoenix-contribution-constitution.md`:
+  - "The Minimal Suite Discipline"
+  - Formal: `∀ fixture ∈ suite: fixture ∈ essential ∨ coverage(suite \ {fixture}) = coverage(suite)`
+  - "The fixture suite is not a collection. It is a minimal spanning set over the coverage space."
+- Added Invariant I20 to `docs/phoenix-invariants.md`:
+  - "Minimal suite invariant"
+  - Formal: `∀ fixture ∈ suite: ∃ unique_item ∈ coverage(fixture) not in others`
+  - Enforced by TraceMinimizer + Constitution Article 23
+- Ran minimizer on existing fixtures: 7/7 essential — suite already minimal
+- Ran full CI pipeline: validation + coverage + graph + minimization all operational
+- Lint: clean (zero errors, zero warnings)
+
+Stage Summary:
+- Trace Minimizer v1 fully operational
+- All 7 existing fixtures are essential (zero redundancy)
+- Minimization algorithm analyzes 3 coverage dimensions: transitions, paths, states
+- Fixture classification: essential (has unique contribution) vs redundant (fully duplicated)
+- CI integration: informational report, never blocks builds
+- Governance: Article 23 (minimal suite) + Invariant I20 (minimal spanning set)
+- System loop now complete: Validate → Cover → Detect Gaps → Generate → Minimize

@@ -7,12 +7,15 @@
 //   - Expected:   state machine definition
 //   - Engine:     traces → coverage graph report
 //   - Generator:  dead zones → fixture traces
+//   - Minimizer:  fixtures → essential/redundant classification
 //
 // Pipeline:
 //   Traces → extractTransitions() → CoverageGraphEngine.build() → graph
 //   DeadZones → DeadZoneFixtureGenerator.generateAll() → fixtures
+//   Fixtures → TraceMinimizer.analyze() → minimal set
 //
 // Reference: docs/phoenix-invariants.md (I19: graph completeness)
+//            docs/phoenix-contribution-constitution.md (Article 23)
 // ============================================================
 
 export type {
@@ -27,6 +30,9 @@ export type {
   GeneratedFixture,
   GeneratedTraceEvent,
   FixtureGenerationResult,
+  FixtureContribution,
+  CoverageSnapshot,
+  MinimizationResult,
 } from "./types";
 
 export {
@@ -51,3 +57,11 @@ export {
 } from "./GraphReporter";
 
 export { DeadZoneFixtureGenerator } from "./DeadZoneFixtureGenerator";
+
+export { TraceMinimizer } from "./TraceMinimizer";
+
+export {
+  reportMinimizationToConsole,
+  reportMinimizationToJSON,
+  reportMinimizationSummary,
+} from "./MinimizerReporter";

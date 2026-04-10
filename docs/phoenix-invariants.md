@@ -404,6 +404,45 @@ graph coverage decomposes paths into smaller, more testable units.
 
 ------------------------------------------------------------
 
+# I20 — Minimal suite invariant
+
+The fixture suite must be a minimal spanning set over the coverage space.
+
+Every fixture must contribute at least one unique coverage item
+that no other fixture provides.
+
+Formal:
+
+∀ fixture ∈ suite:
+  ∃ item ∈ {transitions, paths, states}:
+    item ∈ coverage(fixture) ∧
+    item ∉ ⋃ coverage(suite \ {fixture})
+
+Implication:
+
+- No fixture exists without purpose
+- Suite size equals essential coverage items (not more)
+- Adding a fixture that duplicates existing coverage is entropy
+- Removing a fixture that has unique coverage is degradation
+
+Critical property:
+
+The minimal suite preserves EXACTLY the same coverage as the full suite.
+Redundancy removal never reduces coverage.
+
+Without this invariant:
+
+Suite grows unboundedly with each dead zone fix.
+CI time increases. Coverage numbers become misleading.
+"100 traces" sounds better than "5 essential, 95 redundant."
+
+Enforced by:
+
+TraceMinimizer (redundancy detection)
+Constitution Article 23 (minimal suite discipline)
+
+------------------------------------------------------------
+
 # Invariant Enforcement
 
 Each invariant must map to:

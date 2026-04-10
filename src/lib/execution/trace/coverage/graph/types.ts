@@ -227,3 +227,79 @@ export interface CoverageGraphReport {
   totalTraces: number;
   graph: CoverageGraph;
 }
+
+// ── Trace Minimizer Types ─────────────────────────────────
+
+/**
+ * Coverage contribution of a single fixture.
+ *
+ * Describes which coverage dimensions a fixture contributes to,
+ * and which of those contributions are UNIQUE (not covered by any
+ * other fixture).
+ *
+ * @param filename            - Fixture file name
+ * @param traceId             - Execution ID from the trace
+ * @param transitions         - All transitions exercised by this fixture
+ * @param uniqueTransitions   - Transitions ONLY this fixture covers
+ * @param pathSignature       - Path signature produced by this fixture
+ * @param uniquePath          - Whether this path is unique to this fixture
+ * @param statesVisited       - States visited by this fixture
+ * @param uniqueStates        - States ONLY this fixture visits
+ * @param isEssential         - Removing this fixture would lose coverage
+ * @param uniqueContributionCount - Total unique items (transitions + path + states)
+ */
+export interface FixtureContribution {
+  filename: string;
+  traceId: string;
+  transitions: string[];
+  uniqueTransitions: string[];
+  pathSignature: string | null;
+  uniquePath: boolean;
+  statesVisited: string[];
+  uniqueStates: string[];
+  isEssential: boolean;
+  uniqueContributionCount: number;
+}
+
+/**
+ * Coverage snapshot for comparison (before/after).
+ *
+ * @param transitionCoverage - Exercised / expected transitions
+ * @param stateCoverage      - Visited / expected states
+ * @param pathCoverage       - Observed / expected paths
+ * @param uniquePaths        - Number of distinct path signatures
+ */
+export interface CoverageSnapshot {
+  transitionCoverage: number;
+  stateCoverage: number;
+  pathCoverage: number;
+  uniquePaths: number;
+}
+
+/**
+ * Result of trace minimization analysis.
+ *
+ * Produced by TraceMinimizer.analyze().
+ * Contains the essential set, redundant set, and coverage comparison.
+ *
+ * @param essential       - Fixtures that contribute unique coverage
+ * @param redundant       - Fixtures whose coverage is fully duplicated
+ * @param totalFixtures   - Total fixtures analyzed
+ * @param essentialCount  - Number of essential fixtures
+ * @param redundantCount  - Number of redundant fixtures
+ * @param coverageBefore  - Coverage with ALL fixtures
+ * @param coverageAfter   - Coverage with ONLY essential fixtures
+ * @param reduction       - Percentage of fixtures that can be removed
+ * @param coveragePreserved - Whether essential set preserves all coverage
+ */
+export interface MinimizationResult {
+  essential: FixtureContribution[];
+  redundant: FixtureContribution[];
+  totalFixtures: number;
+  essentialCount: number;
+  redundantCount: number;
+  coverageBefore: CoverageSnapshot;
+  coverageAfter: CoverageSnapshot;
+  reduction: number;
+  coveragePreserved: boolean;
+}
