@@ -1262,3 +1262,35 @@ Stage Summary:
 - 3 output formats: console (dev), JSON (CI artifacts), GitHub annotations (PR inline comments)
 - No --skip flag, no silent mode, no partial validation — fail hard always
 - I16 now executable: trace_invalid → build_fail → exit(1)
+
+---
+Task ID: coverage-index-v1
+Agent: Main Orchestrator
+Task: Trace Coverage Index v1 — execution model completeness measurement
+
+Work Log:
+- Created `src/lib/execution/trace/coverage/types.ts` — PathSignature, CoveragePath, CoverageGap, CoverageMetrics, CoverageReport, PathExtractionOptions, CoverageIndexConfig
+- Created `src/lib/execution/trace/coverage/pathExtractor.ts` — extractPathSignature() with configurable options (includeMutations, deduplicateConsecutive). Deterministic, structural-only, no runtime coupling.
+- Created `src/lib/execution/trace/coverage/expectedPaths.ts` — 8 manually curated expected paths (P1-P8) covering: direct policy deny, step+policy fail, phase fail, happy path completion, engine pause→resume→complete, pause→resume→fail, retry→fail, retry→success. Descriptions + severity mapping included.
+- Created `src/lib/execution/trace/coverage/CoverageIndex.ts` — build() extracts signatures, groups by path, computes coverage ratio, detects gaps. meetsThreshold() for CI gating. Pure function, no side effects.
+- Created `src/lib/execution/trace/coverage/CoverageReporter.ts` — reportCoverageToConsole (full), reportCoverageToJSON (machine), reportCoverageSummary (one-line). Shows observed paths, missing paths with severity labels.
+- Created `src/lib/execution/trace/coverage/index.ts` — barrel exports
+- Updated `src/lib/execution/trace/index.ts` — added coverage barrel to trace pipeline
+- Updated `src/lib/execution/trace/ci/types.ts` — added failOnLowCoverage, minCoverageRatio config; added coverage: CoverageReport | null to TraceCIResult
+- Updated `src/lib/execution/trace/ci/TraceCIValidator.ts` — integrated CoverageIndex into CI pipeline. Coverage always computed from valid traces. Optional CI gating via failOnLowCoverage.
+- Updated `src/lib/execution/trace/ci/TraceCIReporter.ts` — console reporter now includes coverage report section. getFailureMessage handles coverage threshold failures.
+- Updated `src/lib/execution/trace/ci/run.ts` — documented coverage configuration options
+- Created `tests/fixtures/traces/policy-deny-before-step.json` — P1 fixture (policy denies before any step)
+- Created `tests/fixtures/traces/happy-path-completion.json` — P4 fixture (multi-step with continue → completed)
+- Created `tests/fixtures/traces/pause-resume-completion.json` — P5 fixture (engine pause → resume → completion)
+- Verified: 4/8 paths covered (50%), all HIGH-severity gaps closed. 4 remaining MED/LOW gaps properly identified.
+
+Stage Summary:
+- Coverage Index v1 complete: Tests ⊂ Traces ⊂ Modèle (not Modèle ⊂ Tests)
+- Pipeline extended: Journal → Extract → Validate → Replay → Coverage → CI Gate
+- 8 expected paths defined covering: first-deny-wins, step+policy fail, phase fail, happy path, pause/resume, retry loops
+- Path extractor: deterministic, lossless at structural level, no business data
+- CI integration: coverage always reported, optional fail-on-low-coverage gate
+- 6 new files in coverage/, 3 new fixture traces, 4 existing files updated
+- All lint clean (zero errors/warnings)
+- Closes the completeness gap: Correct ✔ Deterministic ✔ Enforced ✔ Complete ✔ (now measured)

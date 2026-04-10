@@ -1,24 +1,30 @@
 // ============================================================
 // Phoenix Trace CI Plugin — Validator (Orchestrator)
 //
-// Orchestrates CI trace validation: load → validate → aggregate.
+// Orchestrates CI trace validation: load → validate → replay → coverage.
 //
 // Pipeline:
-//   Sources.load() → TraceValidator.validate() → ReplayEngine.replayAll() → aggregate
+//   Sources.load() → TraceValidator.validate()
+//                   → ReplayEngine.replayAll()
+//                   → CoverageIndex.build()
+//                   → aggregate
 //
 // Design rules:
 //   - NEVER couples to runtime (Engine, Tools, Brain, Memory)
 //   - ALWAYS fails hard: process.exit(1) on any violation
 //   - NEVER optional: no --skip flag, no silent mode
 //   - ALWAYS validates ALL rules on ALL traces
+//   - ALWAYS computes coverage (even when not failing on it)
 //
 // Reference: docs/phoenix-architecture-fitness-functions.md (#1-#10)
 //            docs/phoenix-contribution-constitution.md (Article 6)
+//            docs/phoenix-invariants.md (I18: coverage completeness)
 // ============================================================
 
 import type { TraceEvent } from "../validator/types";
 import { TraceValidator } from "../validator/TraceValidator";
 import { ReplayEngine } from "../replay/ReplayEngine";
+import { CoverageIndex } from "../coverage/CoverageIndex";
 import type {
   TraceCIConfig,
   TraceCIResult,
@@ -32,27 +38,31 @@ import { DEFAULT_CI_CONFIG } from "./types";
  *
  * Loads traces from configured sources, validates each trace
  * structurally, replays each trace for anomaly detection,
- * and aggregates results into a single pass/fail result.
+ * computes coverage index, and aggregates results.
  *
  * This is the mechanical enforcement of:
  *   - Invariant Catalog (I1-I17)
  *   - Trace Spec (event structure, ordering, completeness)
  *   - Failure Model (allowed/forbidden failure modes)
+ *   - Coverage Index (I18: completeness measurement)
  *
  * @example
  * ```ts
  * const ci = new TraceCIValidator({
  *   sources: [new FixtureTraceSource("tests/fixtures/traces")],
+ *   failOnLowCoverage: true,
  * });
  *
  * const result = await ci.run();
  * if (!result.passed) process.exit(1);
+ * console.log(result.coverage); // CoverageReport
  * ```
  */
 export class TraceCIValidator {
   private readonly sources: TraceSource[];
   private readonly config: Required<TraceCIConfig>;
   private readonly validator: TraceValidator;
+  private readonly coverageIndex: CoverageIndex;
 
   /**
    * Create a CI trace validator.
@@ -60,6 +70,8 @@ export class TraceCIValidator {
    * @param config.sources - Trace sources to validate
    * @param config.failOnFirstError - Stop at first failing trace (default: false)
    * @param config.failOnAnomaly    - Treat replay anomalies as failures (default: true)
+   * @param config.failOnLowCoverage - Fail if coverage below threshold (default: false)
+   * @param config.minCoverageRatio  - Min coverage ratio when failOnLowCoverage (default: 0.5)
    */
   constructor(config: {
     sources: TraceSource[];
@@ -67,6 +79,9 @@ export class TraceCIValidator {
     this.sources = config.sources;
     this.config = { ...DEFAULT_CI_CONFIG, ...config };
     this.validator = new TraceValidator();
+    this.coverageIndex = new CoverageIndex({
+      minCoverageRatio: this.config.minCoverageRatio,
+    });
   }
 
   /**
@@ -77,11 +92,16 @@ export class TraceCIValidator {
    *   2. Replay for anomaly detection (ReplayEngine)
    *   3. Collect errors and anomalies
    *
-   * @returns Aggregated CI result
+   * After all traces:
+   *   4. Compute coverage index (CoverageIndex)
+   *   5. Check coverage threshold if configured
+   *
+   * @returns Aggregated CI result with coverage report
    */
   async run(): Promise<TraceCIResult> {
     const start = performance.now();
     const results: TraceCIValidation[] = [];
+    const validTraces: TraceEvent[][] = [];
 
     for (const source of this.sources) {
       let traces: TraceEvent[][];
@@ -104,7 +124,7 @@ export class TraceCIValidator {
         });
 
         if (this.config.failOnFirstError) {
-          return this.buildResult(results, start);
+          return this.buildResult(results, validTraces, start);
         }
         continue;
       }
@@ -113,13 +133,18 @@ export class TraceCIValidator {
         const validation = this.validateTrace(trace, source.name);
         results.push(validation);
 
+        // Collect valid traces for coverage analysis
+        if (validation.valid) {
+          validTraces.push(trace);
+        }
+
         if (!validation.valid && this.config.failOnFirstError) {
-          return this.buildResult(results, start);
+          return this.buildResult(results, validTraces, start);
         }
       }
     }
 
-    return this.buildResult(results, start);
+    return this.buildResult(results, validTraces, start);
   }
 
   /**
@@ -171,10 +196,11 @@ export class TraceCIValidator {
   }
 
   /**
-   * Build aggregated CI result.
+   * Build aggregated CI result with coverage.
    */
   private buildResult(
     results: TraceCIValidation[],
+    validTraces: TraceEvent[][],
     start: number
   ): TraceCIResult {
     const passedTraces = results.filter((r) => r.valid).length;
@@ -182,8 +208,17 @@ export class TraceCIValidator {
     const totalErrors = results.reduce((sum, r) => sum + r.errors.length, 0);
     const totalAnomalies = results.reduce((sum, r) => sum + r.anomalies.length, 0);
 
+    // Compute coverage from valid traces
+    const coverage = this.coverageIndex.build(validTraces);
+
+    // Check coverage threshold
+    let passed = failedTraces === 0;
+    if (passed && this.config.failOnLowCoverage) {
+      passed = this.coverageIndex.meetsThreshold(coverage);
+    }
+
     return {
-      passed: failedTraces === 0,
+      passed,
       totalTraces: results.length,
       passedTraces,
       failedTraces,
@@ -191,6 +226,7 @@ export class TraceCIValidator {
       totalErrors,
       totalAnomalies,
       durationMs: Math.round(performance.now() - start),
+      coverage,
     };
   }
 }

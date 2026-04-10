@@ -11,6 +11,7 @@
 // ============================================================
 
 import type { TraceCIResult, TraceCIValidation } from "./types";
+import { reportCoverageToConsole, reportCoverageSummary } from "../coverage/CoverageReporter";
 
 // ── Console Reporter ──────────────────────────────────────
 
@@ -18,12 +19,13 @@ import type { TraceCIResult, TraceCIValidation } from "./types";
  * Format CI results for console output.
  *
  * Produces human-readable output suitable for terminal
- * and CI log viewers.
+ * and CI log viewers. Includes both validation results
+ * and coverage report.
  */
 export function reportToConsole(result: TraceCIResult): string {
   const lines: string[] = [];
 
-  // Header
+  // Validation header
   if (result.passed) {
     lines.push("✅ Trace Validation Passed");
   } else {
@@ -50,15 +52,21 @@ export function reportToConsole(result: TraceCIResult): string {
     }
   }
 
-  // Summary
+  // Validation summary
   lines.push("");
-  lines.push("Summary:");
+  lines.push("Validation Summary:");
   lines.push(`  ${result.totalTraces} trace(s)`);
   lines.push(`  ${result.passedTraces} passed`);
   lines.push(`  ${result.failedTraces} failed`);
   lines.push(`  ${result.totalErrors} error(s)`);
   lines.push(`  ${result.totalAnomalies} anomal(y/ies)`);
   lines.push(`  ${result.durationMs}ms`);
+
+  // Coverage report
+  if (result.coverage) {
+    lines.push("");
+    lines.push(reportCoverageToConsole(result.coverage));
+  }
 
   return lines.join("\n");
 }
@@ -70,6 +78,7 @@ export function reportToConsole(result: TraceCIResult): string {
  *
  * Produces machine-readable output for CI artifacts,
  * programmatic consumption, and historical tracking.
+ * Includes both validation results and coverage report.
  */
 export function reportToJSON(result: TraceCIResult): string {
   return JSON.stringify(result, null, 2);
@@ -120,7 +129,16 @@ export function getFailureMessage(result: TraceCIResult): string {
     .filter((r) => !r.valid)
     .map((r) => r.traceId);
 
-  if (failedIds.length === 0) return "Unknown failure";
+  if (failedIds.length === 0) {
+    // Failed due to coverage threshold
+    if (result.coverage) {
+      const ratio = result.coverage.coverage.ratio;
+      if (ratio !== undefined) {
+        return `Coverage below threshold: ${(ratio * 100).toFixed(0)}% (${reportCoverageSummary(result.coverage)})`;
+      }
+    }
+    return "Unknown failure";
+  }
 
   if (failedIds.length <= 3) {
     return `Trace validation failed: ${failedIds.join(", ")}`;

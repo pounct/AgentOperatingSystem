@@ -15,6 +15,7 @@
 // ============================================================
 
 import type { TraceEvent } from "../validator/types";
+import type { CoverageReport } from "../coverage/types";
 
 // ── CI Configuration ──────────────────────────────────────
 
@@ -23,16 +24,22 @@ import type { TraceEvent } from "../validator/types";
  *
  * @param failOnFirstError - Stop at first trace with errors (default: false)
  * @param failOnAnomaly    - Treat replay anomalies as failures (default: true)
+ * @param failOnLowCoverage - Fail if coverage below threshold (default: false)
+ * @param minCoverageRatio  - Minimum coverage ratio to pass (default: 0.5)
  */
 export interface TraceCIConfig {
   failOnFirstError?: boolean;
   failOnAnomaly?: boolean;
+  failOnLowCoverage?: boolean;
+  minCoverageRatio?: number;
 }
 
 /** Defaults for CI configuration */
 export const DEFAULT_CI_CONFIG: Required<TraceCIConfig> = {
   failOnFirstError: false,
   failOnAnomaly: true,
+  failOnLowCoverage: false,
+  minCoverageRatio: 0.5,
 };
 
 // ── Trace Source Interface ────────────────────────────────
@@ -97,4 +104,6 @@ export interface TraceCIResult {
   totalAnomalies: number;
   /** Duration of validation run (ms) */
   durationMs: number;
+  /** Coverage analysis report (always computed, not part of pass/fail by default) */
+  coverage: CoverageReport | null;
 }
