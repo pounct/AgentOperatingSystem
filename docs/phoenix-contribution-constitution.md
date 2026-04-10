@@ -418,6 +418,52 @@ Consequence of violation:
 Coverage ratio appears acceptable while critical paths are untested.
 System becomes "correct by definition, not by reality."
 
+Enforced by:
+
+CoverageIndex (detects gaps)
+CI Plugin (reports coverage)
+I18 (coverage completeness invariant)
+
+------------------------------------------------------------
+
+# Article 22 — Every dead zone requires a fixture or a declaration
+
+If CoverageGraphEngine detects a dead zone:
+
+Either:
+
+1. Generate a fixture that covers it (DeadZoneFixtureGenerator)
+2. Declare it as conceptual with a reason
+
+Formal:
+
+∀ dead_zone ∈ graph_coverage:
+  dead_zone ∈ exercised_transitions ∪ fixture_generated ∪ declared_conceptual
+
+Why:
+
+Dead zones are where systems break in production.
+Undocumented dead zones = invisible structural risk.
+The system must know what it hasn't tested.
+
+Discipline:
+
+Each fixture must trace back to its target dead zone.
+Fixtures are not "extra tests" — they are answers to graph gaps.
+Without this link: fixture is decoration, not evidence.
+
+Enforced by:
+
+DeadZoneFixtureGenerator (automated generation)
+I19 (graph completeness invariant)
+CI trace:generate command (detects and reports dead zones)
+
+Consequence of violation:
+
+Dead zones accumulate silently.
+Production failures emerge from unexplored transitions.
+Debugging becomes archaeology instead of engineering.
+
 ------------------------------------------------------------
 
 # Contribution Checklist

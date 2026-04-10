@@ -71,6 +71,18 @@ export const EXPECTED_PATHS: readonly string[] = [
   // ── P8: Phase retry → success ───────────────────────────
   // A phase requests retry and succeeds on second attempt.
   "START → RUNNING → STEP → RETRY(phase) → STEP → CONTINUE(phase) → STEP → COMPLETED",
+
+  // ── P9: Engine failure during step ───────────────────────
+  // Engine itself decides to fail (unrecoverable internal error).
+  // Not policy, not phase — engine-authority failure.
+  // Validates engine's ability to self-report fatal errors.
+  "START → RUNNING → STEP → FAIL(engine) → FAILED",
+
+  // ── P10: Pause → fail (no resume) ────────────────────────
+  // Operator pauses execution, then it fails without resuming.
+  // Could be timeout, cancellation, or external failure.
+  // Validates paused state can transition to terminal.
+  "START → RUNNING → PAUSE(engine) → PAUSED → FAILED",
 ] as const;
 
 // ── Path Descriptions ──────────────────────────────────────
@@ -89,6 +101,8 @@ export const EXPECTED_PATH_DESCRIPTIONS: Record<string, string> = {
   [EXPECTED_PATHS[5]]: "Operator-initiated pause, resume, then phase failure",
   [EXPECTED_PATHS[6]]: "Phase requests retry, eventually fails after retry",
   [EXPECTED_PATHS[7]]: "Phase requests retry and succeeds on second attempt",
+  [EXPECTED_PATHS[8]]: "Engine itself decides to fail during step (unrecoverable internal error)",
+  [EXPECTED_PATHS[9]]: "Operator pauses execution, then it fails without resuming (timeout/cancellation)",
 };
 
 // ── Gap Severity Mapping ──────────────────────────────────
@@ -109,4 +123,6 @@ export const EXPECTED_PATH_SEVERITY: Record<string, "low" | "medium" | "high"> =
   [EXPECTED_PATHS[5]]: "medium", // P6: pause + failure edge case
   [EXPECTED_PATHS[6]]: "medium", // P7: retry loop
   [EXPECTED_PATHS[7]]: "low",    // P8: retry success (nice to have)
+  [EXPECTED_PATHS[8]]: "medium", // P9: engine self-failure (important but rare)
+  [EXPECTED_PATHS[9]]: "medium", // P10: pause → fail (edge case)
 };

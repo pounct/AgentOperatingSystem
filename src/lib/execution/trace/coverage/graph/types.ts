@@ -156,6 +156,62 @@ export interface CoverageGraph {
   deadZones: DeadZone[];
 }
 
+// ── Generated Fixture ───────────────────────────────────
+
+/**
+ * A trace fixture generated to cover a specific dead zone.
+ *
+ * The generator produces minimal, valid traces that exercise
+ * previously unobserved states or transitions.
+ *
+ * Some dead zones are "conceptual" — they represent operations
+ * that don't produce state changes in the trace format.
+ * These are marked as non-exerciseable with an explanation.
+ *
+ * @param targetDeadZone    - The dead zone this fixture covers
+ * @param trace             - Generated trace events (if exerciseable)
+ * @param exerciseable      - Whether this dead zone can be exercised
+ * @param reason            - If not exerciseable, explains why
+ * @param suggestedFilename - Filename for saving the fixture
+ * @param expectedPath      - Path signature this fixture should produce
+ */
+export interface GeneratedFixture {
+  targetDeadZone: DeadZone;
+  trace: GeneratedTraceEvent[];
+  exerciseable: boolean;
+  reason?: string;
+  suggestedFilename: string;
+  expectedPath: string | null;
+}
+
+/**
+ * A trace event produced by the fixture generator.
+ *
+ * Subset of TraceEvent — uses string IDs and auto-incrementing sequences.
+ * Converted to full TraceEvent format when saving.
+ */
+export interface GeneratedTraceEvent {
+  id: string;
+  executionId: string;
+  type: string;
+  timestamp: number;
+  sequence: number;
+  payload?: Record<string, unknown>;
+}
+
+/**
+ * Result of generating fixtures for all dead zones.
+ *
+ * @param fixtures    - Generated fixtures (exerciseable + conceptual)
+ * @param exerciseable - Count of exerciseable fixtures (can be saved)
+ * @param conceptual  - Count of non-exerciseable fixtures (informational)
+ */
+export interface FixtureGenerationResult {
+  fixtures: GeneratedFixture[];
+  exerciseable: number;
+  conceptual: number;
+}
+
 // ── Coverage Graph Report ─────────────────────────────────
 
 /**

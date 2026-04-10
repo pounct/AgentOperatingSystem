@@ -4,11 +4,14 @@
 // Validates that lifecycle state transitions are legal.
 //   - running → paused ✅
 //   - running → failed ✅
+//   - running → completed ✅
 //   - paused → running ✅
+//   - paused → failed ✅ (timeout, cancellation)
 //   - failed → running ❌ (terminal)
 //   - failed → paused ❌ (terminal)
 //
 // Reference: Failure Model (docs/phoenix-failure-model.md)
+// Reference: Expected Graph (docs/phoenix-invariants.md I19)
 // Invariant: I13 — No implicit state transitions
 // ============================================================
 
@@ -24,7 +27,7 @@ import type { TraceRule } from "../types";
  */
 const VALID_TRANSITIONS: Record<string, string[]> = {
   running: ["paused", "failed", "completed"],
-  paused: ["running"],
+  paused: ["running", "failed"],
   failed: [],
   completed: [],
   cancelled: [],

@@ -6,9 +6,11 @@
 //   - Extractor:  trace → transitions
 //   - Expected:   state machine definition
 //   - Engine:     traces → coverage graph report
+//   - Generator:  dead zones → fixture traces
 //
 // Pipeline:
 //   Traces → extractTransitions() → CoverageGraphEngine.build() → graph
+//   DeadZones → DeadZoneFixtureGenerator.generateAll() → fixtures
 //
 // Reference: docs/phoenix-invariants.md (I19: graph completeness)
 // ============================================================
@@ -22,6 +24,9 @@ export type {
   GraphMetrics,
   CoverageGraph,
   CoverageGraphReport,
+  GeneratedFixture,
+  GeneratedTraceEvent,
+  FixtureGenerationResult,
 } from "./types";
 
 export {
@@ -44,3 +49,5 @@ export {
   reportGraphToJSON,
   reportGraphSummary,
 } from "./GraphReporter";
+
+export { DeadZoneFixtureGenerator } from "./DeadZoneFixtureGenerator";

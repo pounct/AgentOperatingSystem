@@ -11,7 +11,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:reset": "prisma migrate reset",
-    "trace:validate": "bun run src/lib/execution/trace/ci/run.ts"
+    "trace:validate": "bun run src/lib/execution/trace/ci/run.ts",
+    "trace:generate": "bun run src/lib/execution/trace/ci/generate-fixtures.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
