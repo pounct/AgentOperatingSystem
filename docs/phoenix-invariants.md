@@ -315,6 +315,48 @@ ReplayEngine (pure function, no side effects)
 
 ------------------------------------------------------------
 
+# I18 — Coverage completeness invariant
+
+Every observable execution path is either covered by a valid trace, or explicitly declared as a gap.
+
+The execution model must never contain undocumented behaviors.
+
+Formal:
+
+∀ path ∈ execution_model:
+  path ∈ covered_paths ∪ declared_gaps
+
+Implication:
+
+- Undiscovered path → impossible (model is exhaustive)
+- Forgotten path → detected as gap
+- "We think it works" → replaced by "we measured it"
+
+Critical property:
+
+Coverage is computed ONLY on valid traces.
+Therefore: Coverage ⊂ Valid Execution.
+An invalid trace never inflates coverage.
+
+Violation symptom:
+
+New behavior added without corresponding expected path.
+CI passes but model has untested execution paths.
+
+Enforced by:
+
+CoverageIndex (completeness measurement)
+EXPECTED_PATHS (manual curation — v1)
+Constitution Article 21 (new behavior → new expected path)
+
+Danger:
+
+EXPECTED_PATHS is manual. If a path is forgotten, the system is
+"correct by definition, not by reality." The discipline rule
+(Constitution Article 21) mitigates this risk.
+
+------------------------------------------------------------
+
 # Invariant Enforcement
 
 Each invariant must map to:

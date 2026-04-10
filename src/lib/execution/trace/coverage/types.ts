@@ -79,6 +79,53 @@ export interface CoverageMetrics {
   ratio?: number;
 }
 
+// ── Coverage Quality Index ────────────────────────────────
+
+/**
+ * Weighted coverage quality score.
+ *
+ * Not all paths are equal. CQI weights coverage by severity:
+ *   - HIGH gaps = 3× weight (critical control flow)
+ *   - MED gaps  = 2× weight (important paths)
+ *   - LOW gaps  = 1× weight (edge cases)
+ *
+ * CQI = covered_weight / total_weight
+ *
+ * A system with 100% raw coverage but all HIGH gaps uncovered
+ * will have a low CQI. This prevents false confidence.
+ *
+ * @param score    - Weighted coverage ratio (0.0 to 1.0)
+ * @param high     - Number of HIGH-severity paths covered
+ * @param highTotal - Total HIGH-severity expected paths
+ * @param medium   - Number of MEDIUM-severity paths covered
+ * @param mediumTotal - Total MEDIUM-severity expected paths
+ * @param low      - Number of LOW-severity paths covered
+ * @param lowTotal  - Total LOW-severity expected paths
+ */
+export interface CoverageQualityIndex {
+  score: number;
+  high: number;
+  highTotal: number;
+  medium: number;
+  mediumTotal: number;
+  low: number;
+  lowTotal: number;
+}
+
+// ── Severity Weights ──────────────────────────────────────
+
+/**
+ * Weights for severity levels in CQI calculation.
+ *
+ * HIGH = 3, MEDIUM = 2, LOW = 1.
+ * A HIGH gap is 3× more damaging than a LOW gap.
+ */
+export const SEVERITY_WEIGHTS: Record<string, number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
 // ── Coverage Report ────────────────────────────────────────
 
 /**
@@ -105,6 +152,8 @@ export interface CoverageReport {
   paths: CoveragePath[];
   /** Quantitative coverage metrics */
   coverage: CoverageMetrics;
+  /** Weighted coverage quality index (severity-aware) */
+  cqi: CoverageQualityIndex | null;
   /** Expected paths that were NOT observed (coverage gaps) */
   gaps: CoverageGap[];
 }

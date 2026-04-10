@@ -66,6 +66,19 @@ export function reportCoverageToConsole(report: CoverageReport): string {
 
   lines.push("");
 
+  // CQI (Coverage Quality Index)
+  if (report.cqi) {
+    const cqi = report.cqi;
+    const cqiPercent = (cqi.score * 100).toFixed(0);
+    lines.push(
+      `CQI: ${cqiPercent}% ` +
+      `(HIGH: ${cqi.high}/${cqi.highTotal} ` +
+      `MED: ${cqi.medium}/${cqi.mediumTotal} ` +
+      `LOW: ${cqi.low}/${cqi.lowTotal})`
+    );
+    lines.push("");
+  }
+
   // Observed paths
   if (report.paths.length > 0) {
     lines.push("Observed Paths:");
@@ -135,8 +148,11 @@ export function reportCoverageSummary(report: CoverageReport): string {
     ? `${report.coverage.observedPaths}/${report.coverage.expectedPaths}`
     : `${report.coverage.observedPaths}`;
 
+  // Include CQI in summary if available
+  const cqiStr = report.cqi ? ` CQI: ${(report.cqi.score * 100).toFixed(0)}%` : "";
+
   if (report.gaps.length === 0) {
-    return `Coverage: ${countStr} (${ratioStr}) — full coverage ✔`;
+    return `Coverage: ${countStr} (${ratioStr})${cqiStr} — full coverage ✔`;
   }
 
   const highGaps = report.gaps.filter((g) => g.severity === "high").length;
@@ -148,7 +164,7 @@ export function reportCoverageSummary(report: CoverageReport): string {
   if (medGaps > 0) parts.push(`MED:${medGaps}`);
   if (lowGaps > 0) parts.push(`LOW:${lowGaps}`);
 
-  return `Coverage: ${countStr} (${ratioStr}) — ${report.gaps.length} gaps [${parts.join(" ")}]`;
+  return `Coverage: ${countStr} (${ratioStr})${cqiStr} — ${report.gaps.length} gaps [${parts.join(" ")}]`;
 }
 
 // ── Severity Helpers ──────────────────────────────────────

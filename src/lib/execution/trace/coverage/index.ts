@@ -20,9 +20,12 @@ export type {
   CoverageGap,
   CoverageReport,
   CoverageMetrics,
+  CoverageQualityIndex,
   PathExtractionOptions,
   CoverageIndexConfig,
 } from "./types";
+
+export { SEVERITY_WEIGHTS } from "./types";
 
 export {
   extractPathSignature,

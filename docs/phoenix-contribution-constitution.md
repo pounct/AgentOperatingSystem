@@ -384,6 +384,42 @@ Self-explanatory structure.
 
 ------------------------------------------------------------
 
+# Article 21 — Every behavior requires an expected path
+
+If new execution behavior is introduced:
+
+Must add corresponding entry to EXPECTED_PATHS.
+
+Formal:
+
+∀ new_behavior:
+  EXPECTED_PATHS.must_contain(path_signature(new_behavior))
+
+Why:
+
+Coverage Index measures observed / expected.
+Missing expected path = invisible gap.
+Invisible gap = false confidence.
+
+Without this rule:
+
+- Feature passes CI
+- Feature has untested execution path
+- Nobody knows
+
+Enforced by:
+
+CoverageIndex (detects gaps)
+CI Plugin (reports coverage)
+I18 (coverage completeness invariant)
+
+Consequence of violation:
+
+Coverage ratio appears acceptable while critical paths are untested.
+System becomes "correct by definition, not by reality."
+
+------------------------------------------------------------
+
 # Contribution Checklist
 
 Before PR:

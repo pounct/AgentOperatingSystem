@@ -1294,3 +1294,27 @@ Stage Summary:
 - 6 new files in coverage/, 3 new fixture traces, 4 existing files updated
 - All lint clean (zero errors/warnings)
 - Closes the completeness gap: Correct ✔ Deterministic ✔ Enforced ✔ Complete ✔ (now measured)
+
+---
+Task ID: cqi-i18-discipline
+Agent: Main Orchestrator
+Task: CQI metric + I18 invariant + Constitution Article 21
+
+Work Log:
+- Added I18 (Coverage Completeness Invariant) to docs/phoenix-invariants.md — formal: ∀ path ∈ model: path ∈ covered ∪ declared_gaps. Critical property: Coverage ⊂ Valid Execution.
+- Added Article 21 to docs/phoenix-contribution-constitution.md — "Every behavior requires an expected path": ∀ new_behavior: EXPECTED_PATHS.must_contain(path_signature). Prevents model becoming "correct by definition, not by reality."
+- Added CoverageQualityIndex type to coverage/types.ts — score, per-severity breakdown (high/medium/low covered/total)
+- Added SEVERITY_WEIGHTS constant — HIGH=3, MED=2, LOW=1
+- Implemented computeCQI() in CoverageIndex.ts — weighted coverage ratio: CQI = covered_weight / total_weight
+- Integrated CQI into CoverageReport (cqi field)
+- Updated CoverageReporter — CQI shown in console report (per-severity breakdown) and one-line summary
+- Updated barrel exports to include CQI types and SEVERITY_WEIGHTS
+- Verified: Raw coverage 50% but CQI 61% — all HIGH paths covered, false confidence prevented
+- Lint clean
+
+Stage Summary:
+- I18 formalizes: model completeness is now a non-negotiable invariant
+- Article 21 enforces: every new behavior MUST add expected path
+- CQI prevents false confidence: weighted by severity (HIGH×3, MED×2, LOW×1)
+- Phoenix can now answer: "Which behaviors have NEVER been observed?" — the model itself
+- All defensive documents updated: 18 invariants, 21 constitution articles

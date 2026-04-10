@@ -26,9 +26,11 @@ import type {
   CoverageReport,
   CoveragePath,
   CoverageGap,
+  CoverageQualityIndex,
   PathExtractionOptions,
   CoverageIndexConfig,
 } from "./types";
+import { SEVERITY_WEIGHTS } from "./types";
 import { extractPathSignature } from "./pathExtractor";
 import { EXPECTED_PATHS, EXPECTED_PATH_DESCRIPTIONS, EXPECTED_PATH_SEVERITY } from "./expectedPaths";
 
@@ -79,6 +81,67 @@ function computeGaps(
   });
 
   return gaps;
+}
+
+// ── CQI Computation ───────────────────────────────────────
+
+/**
+ * Compute the Coverage Quality Index (CQI).
+ *
+ * CQI weights coverage by severity:
+ *   CQI = (covered_HIGH × 3 + covered_MED × 2 + covered_LOW × 1)
+ *       / (total_HIGH × 3 + total_MED × 2 + total_LOW × 1)
+ *
+ * This prevents false confidence: a system covering all LOW paths
+ * but zero HIGH paths will have a low CQI despite decent raw coverage.
+ *
+ * @param gaps - Coverage gaps (missing expected paths)
+ * @param expectedPaths - All expected path signatures
+ */
+function computeCQI(
+  gaps: CoverageGap[],
+  expectedPaths: readonly string[]
+): CoverageQualityIndex | null {
+  // Count expected paths by severity
+  const expectedBySeverity: Record<string, number> = { high: 0, medium: 0, low: 0 };
+
+  for (const path of expectedPaths) {
+    const severity = EXPECTED_PATH_SEVERITY[path] ?? "medium";
+    expectedBySeverity[severity]++;
+  }
+
+  // Count gaps by severity (uncovered paths)
+  const gapsBySeverity: Record<string, number> = { high: 0, medium: 0, low: 0 };
+  for (const gap of gaps) {
+    gapsBySeverity[gap.severity]++;
+  }
+
+  // Covered = expected - gaps
+  const covered = {
+    high: expectedBySeverity.high - gapsBySeverity.high,
+    medium: expectedBySeverity.medium - gapsBySeverity.medium,
+    low: expectedBySeverity.low - gapsBySeverity.low,
+  };
+
+  const totalWeight =
+    expectedBySeverity.high * SEVERITY_WEIGHTS.high +
+    expectedBySeverity.medium * SEVERITY_WEIGHTS.medium +
+    expectedBySeverity.low * SEVERITY_WEIGHTS.low;
+
+  const coveredWeight =
+    covered.high * SEVERITY_WEIGHTS.high +
+    covered.medium * SEVERITY_WEIGHTS.medium +
+    covered.low * SEVERITY_WEIGHTS.low;
+
+  return {
+    score: totalWeight > 0 ? coveredWeight / totalWeight : 0,
+    high: covered.high,
+    highTotal: expectedBySeverity.high,
+    medium: covered.medium,
+    mediumTotal: expectedBySeverity.medium,
+    low: covered.low,
+    lowTotal: expectedBySeverity.low,
+  };
 }
 
 // ── CoverageIndex ─────────────────────────────────────────
@@ -169,6 +232,9 @@ export class CoverageIndex {
     // Phase 3: Detect gaps
     const gaps = computeGaps(observedSignatures, expected);
 
+    // Phase 4: Compute CQI (severity-weighted coverage quality)
+    const cqi = expectedCount > 0 ? computeCQI(gaps, expected) : null;
+
     return {
       totalTraces: traces.length,
       uniquePaths: observedCount,
@@ -178,6 +244,7 @@ export class CoverageIndex {
         expectedPaths: expectedCount,
         ratio,
       },
+      cqi,
       gaps,
     };
   }
