@@ -1236,3 +1236,29 @@ Stage Summary:
 - ReplayEngine is purely structural — never calls Brain/Tools/Memory/external services
 - Supports 2 modes: full replay (replayAll) and step-by-step (step/jumpTo) for time-travel debugging
 - Invariant catalog now has 17 invariants (I1-I17), covering authority, mutation, isolation, determinism, trace validity, and trace determinism
+
+---
+Task ID: 15
+Agent: Main Orchestrator
+Task: Phoenix Trace CI Plugin (architectural integrity gate)
+
+Work Log:
+- Created src/lib/execution/trace/ci/types.ts — TraceCIConfig, TraceSource interface, TraceCIValidation, TraceCIResult
+- Created src/lib/execution/trace/ci/TraceCISources.ts — FixtureTraceSource (JSON files from directory) + StaticTraceSource (in-memory)
+- Created src/lib/execution/trace/ci/TraceCIReporter.ts — reportToConsole (human), reportToJSON (machine), reportToGitHubAnnotations (PR inline), getFailureMessage
+- Created src/lib/execution/trace/ci/TraceCIValidator.ts — Orchestrator: sources.load() → validate (7 rules) → replay (anomaly detection) → aggregate → pass/fail
+- Created src/lib/execution/trace/ci/run.ts — Executable CI entry point (bun run trace:validate)
+- Created tests/fixtures/traces/valid-execution.json — Full valid trace: started → state → mutation → step → outcome → failed → state → mutation
+- Created tests/fixtures/traces/invalid-non-engine-mutation.json — Intentional violations: ORDER_VIOLATION + INVALID_AUTHORITY + I2 broken
+- Created src/lib/execution/trace/ci/index.ts — barrel exports
+- Updated src/lib/execution/trace/index.ts — added ci exports to barrel
+- Updated package.json — added "trace:validate" script
+- Verified: valid fixture passes ✅, invalid fixture correctly fails ❌ with 3 detected errors (ORDER_VIOLATION, INVALID_AUTHORITY, INVARIANT_BROKEN)
+- Lint clean (zero errors/warnings)
+
+Stage Summary:
+- CI plugin transforms architectural principles from documented promises → mechanical constraints
+- Pipeline: fixtures → FixtureTraceSource.load() → TraceValidator.validate() → ReplayEngine.replayAll() → aggregate → pass/fail
+- 3 output formats: console (dev), JSON (CI artifacts), GitHub annotations (PR inline comments)
+- No --skip flag, no silent mode, no partial validation — fail hard always
+- I16 now executable: trace_invalid → build_fail → exit(1)

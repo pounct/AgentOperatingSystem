@@ -1,0 +1,196 @@
+// ============================================================
+// Phoenix Trace CI Plugin — Validator (Orchestrator)
+//
+// Orchestrates CI trace validation: load → validate → aggregate.
+//
+// Pipeline:
+//   Sources.load() → TraceValidator.validate() → ReplayEngine.replayAll() → aggregate
+//
+// Design rules:
+//   - NEVER couples to runtime (Engine, Tools, Brain, Memory)
+//   - ALWAYS fails hard: process.exit(1) on any violation
+//   - NEVER optional: no --skip flag, no silent mode
+//   - ALWAYS validates ALL rules on ALL traces
+//
+// Reference: docs/phoenix-architecture-fitness-functions.md (#1-#10)
+//            docs/phoenix-contribution-constitution.md (Article 6)
+// ============================================================
+
+import type { TraceEvent } from "../validator/types";
+import { TraceValidator } from "../validator/TraceValidator";
+import { ReplayEngine } from "../replay/ReplayEngine";
+import type {
+  TraceCIConfig,
+  TraceCIResult,
+  TraceCIValidation,
+  TraceSource,
+} from "./types";
+import { DEFAULT_CI_CONFIG } from "./types";
+
+/**
+ * TraceCIValidator — architectural integrity gate for CI.
+ *
+ * Loads traces from configured sources, validates each trace
+ * structurally, replays each trace for anomaly detection,
+ * and aggregates results into a single pass/fail result.
+ *
+ * This is the mechanical enforcement of:
+ *   - Invariant Catalog (I1-I17)
+ *   - Trace Spec (event structure, ordering, completeness)
+ *   - Failure Model (allowed/forbidden failure modes)
+ *
+ * @example
+ * ```ts
+ * const ci = new TraceCIValidator({
+ *   sources: [new FixtureTraceSource("tests/fixtures/traces")],
+ * });
+ *
+ * const result = await ci.run();
+ * if (!result.passed) process.exit(1);
+ * ```
+ */
+export class TraceCIValidator {
+  private readonly sources: TraceSource[];
+  private readonly config: Required<TraceCIConfig>;
+  private readonly validator: TraceValidator;
+
+  /**
+   * Create a CI trace validator.
+   *
+   * @param config.sources - Trace sources to validate
+   * @param config.failOnFirstError - Stop at first failing trace (default: false)
+   * @param config.failOnAnomaly    - Treat replay anomalies as failures (default: true)
+   */
+  constructor(config: {
+    sources: TraceSource[];
+  } & TraceCIConfig) {
+    this.sources = config.sources;
+    this.config = { ...DEFAULT_CI_CONFIG, ...config };
+    this.validator = new TraceValidator();
+  }
+
+  /**
+   * Run validation on all traces from all sources.
+   *
+   * For each trace:
+   *   1. Validate structurally (TraceValidator — 7 rules)
+   *   2. Replay for anomaly detection (ReplayEngine)
+   *   3. Collect errors and anomalies
+   *
+   * @returns Aggregated CI result
+   */
+  async run(): Promise<TraceCIResult> {
+    const start = performance.now();
+    const results: TraceCIValidation[] = [];
+
+    for (const source of this.sources) {
+      let traces: TraceEvent[][];
+
+      try {
+        traces = await source.load();
+      } catch (err) {
+        // Source loading failure is a CI failure
+        results.push({
+          traceId: "source-load-error",
+          source: source.name,
+          valid: false,
+          errors: [
+            {
+              code: "SOURCE_ERROR",
+              message: `Failed to load traces from ${source.name}: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+          anomalies: [],
+        });
+
+        if (this.config.failOnFirstError) {
+          return this.buildResult(results, start);
+        }
+        continue;
+      }
+
+      for (const trace of traces) {
+        const validation = this.validateTrace(trace, source.name);
+        results.push(validation);
+
+        if (!validation.valid && this.config.failOnFirstError) {
+          return this.buildResult(results, start);
+        }
+      }
+    }
+
+    return this.buildResult(results, start);
+  }
+
+  /**
+   * Validate a single trace structurally and via replay.
+   */
+  private validateTrace(
+    trace: TraceEvent[],
+    sourceName: string
+  ): TraceCIValidation {
+    const traceId = trace[0]?.executionId ?? "unknown";
+
+    // Step 1: Structural validation (7 rules)
+    const validation = this.validator.validate(trace);
+
+    const errors = validation.errors.map((e) => ({
+      code: e.code,
+      message: e.message,
+      eventIndex: e.eventIndex,
+    }));
+
+    // Step 2: Replay for anomaly detection
+    const replay = new ReplayEngine(trace, {
+      stopOnAnomaly: false,
+      maxAnomalies: 50,
+    });
+    const replayResult = replay.replayAll();
+
+    const anomalies = replayResult.anomalies.map((a) => ({
+      code: a.code,
+      message: a.message,
+      sequence: a.sequence,
+    }));
+
+    // Determine validity
+    let valid = validation.valid;
+
+    // Anomalies are failures if configured
+    if (this.config.failOnAnomaly && anomalies.length > 0) {
+      valid = false;
+    }
+
+    return {
+      traceId,
+      source: sourceName,
+      valid,
+      errors,
+      anomalies,
+    };
+  }
+
+  /**
+   * Build aggregated CI result.
+   */
+  private buildResult(
+    results: TraceCIValidation[],
+    start: number
+  ): TraceCIResult {
+    const passedTraces = results.filter((r) => r.valid).length;
+    const failedTraces = results.filter((r) => !r.valid).length;
+    const totalErrors = results.reduce((sum, r) => sum + r.errors.length, 0);
+    const totalAnomalies = results.reduce((sum, r) => sum + r.anomalies.length, 0);
+
+    return {
+      passed: failedTraces === 0,
+      totalTraces: results.length,
+      passedTraces,
+      failedTraces,
+      results,
+      totalErrors,
+      totalAnomalies,
+      durationMs: Math.round(performance.now() - start),
+    };
+  }
+}

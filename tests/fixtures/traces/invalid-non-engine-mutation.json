@@ -1,0 +1,34 @@
+[
+  {
+    "id": "evt_001",
+    "executionId": "exec-invalid-002",
+    "type": "execution.started",
+    "timestamp": 1710000000000,
+    "sequence": 1,
+    "payload": {}
+  },
+  {
+    "id": "evt_005",
+    "executionId": "exec-invalid-002",
+    "type": "execution.outcome",
+    "timestamp": 1710000000500,
+    "sequence": 5,
+    "payload": { "action": "pause", "authority": "policy", "reason": "budget check" }
+  },
+  {
+    "id": "evt_010",
+    "executionId": "exec-invalid-002",
+    "type": "execution.mutation",
+    "timestamp": 1710000000600,
+    "sequence": 10,
+    "payload": { "authority": "phase", "from": "running", "to": "paused" }
+  },
+  {
+    "id": "evt_015",
+    "executionId": "exec-invalid-002",
+    "type": "execution.state",
+    "timestamp": 1710000000700,
+    "sequence": 7,
+    "payload": { "state": "paused" }
+  }
+]
