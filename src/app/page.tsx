@@ -20,6 +20,7 @@ import { ResilienceEngine } from "@/components/dashboard/ResilienceEngine";
 import { AgentRuntime } from "@/components/dashboard/AgentRuntime";
 import { PlatformView } from "@/components/dashboard/PlatformView";
 import { RuntimeObservability } from "@/components/dashboard/RuntimeObservability";
+import { FailureIntelligenceDashboard } from "@/components/dashboard/FailureIntelligence";
 import { Button } from "@/components/ui/button";
 import { DEMO_API_KEYS } from "@/lib/phoenix-api";
 import { Moon, Sun, Key, Github, ExternalLink, Menu } from "lucide-react";
@@ -45,6 +46,7 @@ const sectionTitles: Record<NavSection, string> = {
   playground: "API Playground",
   platform: "Platform",
   "runtime-observability": "Runtime Observability",
+  "failure-intelligence": "Failure Intelligence",
 };
 
 const pageVariants = {
@@ -117,6 +119,8 @@ export default function Dashboard() {
         return <PlatformView />;
       case "runtime-observability":
         return <RuntimeObservability />;
+      case "failure-intelligence":
+        return <FailureIntelligenceDashboard />;
       default:
         return <Overview apiKey={apiKey} />;
     }
@@ -246,7 +250,7 @@ export default function Dashboard() {
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="font-medium">Phoenix Agent OS</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
-                <span>v8.9</span>
+                <span>v9.0</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
                 <span>Agent Execution Platform</span>
               </div>

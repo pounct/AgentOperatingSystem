@@ -20,6 +20,7 @@ import {
   Activity,
   Bot,
   Boxes,
+  Sparkles,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -41,7 +42,8 @@ export type NavSection =
   | "reliability"
   | "adaptive"
   | "platform"
-  | "runtime-observability";
+  | "runtime-observability"
+  | "failure-intelligence";
 
 interface SidebarProps {
   activeSection: NavSection;
@@ -82,6 +84,7 @@ const navGroups: {
       { id: "usage", label: "Usage Analytics", icon: BarChart3 },
       { id: "budget", label: "Budget", icon: Wallet },
       { id: "resilience", label: "Resilience", icon: Shield },
+      { id: "failure-intelligence", label: "Intelligence", icon: Sparkles },
       { id: "ai-kernel", label: "AI Kernel", icon: Cloud },
     ],
   },

@@ -1498,3 +1498,77 @@ Stage Summary:
 - Governance: Article 24 (model alignment) + Invariant I21 (alignment invariant)
 - System now guarantees: "Everything I do is either modeled or flagged"
 - Complete CI pipeline: Validate → Replay → Cover → Graph → Drift → Minimize
+
+---
+Task ID: 2
+Agent: failure-intelligence
+Task: Create Failure Intelligence Engine for Phoenix v9.0
+
+Work Log:
+- Created `/home/z/my-project/src/lib/execution/failureIntelligence.ts` — 1740 lines
+- Defined 10 core types: FailureRecord, StrategyEffectiveness, DecisionTrace, FailurePattern, TopologyChange, AdaptiveConfig, IntelligenceStats, AdaptiveEvaluationResult, StructuralIssue, OscillationWarning
+- Implemented `FailureIntelligenceEngine` class with 7 major sections:
+  - **Failure Memory**: recordFailure (returns ID), resolveFailure, getFailureRecords (filter by component/since/limit) — ring buffer with maxHistory eviction
+  - **Strategy Effectiveness**: recordStrategyUse (tracks success/failure + latency), getStrategyEffectiveness, getAllStrategies, evaluateStrategies — computes successRate, avgLatencyMs, medianLatencyMs, p95LatencyMs, trend (linear regression slope normalized to [-1,1])
+  - **Decision Trace**: recordDecision (returns ID), getDecisions (filter by component/since/limit) — ring buffer with maxDecisionTraces eviction, 8 decision types for explainability
+  - **Pattern Detection**: detectPatterns (5 types), getActivePatterns, isPatternStillActive — recurring_component, strategy_ineffective, cascade, temporal_correlation, structural_dependency
+  - **Adaptive Evaluation (Core Loop)**: evaluate() — runs strategy evaluation, probe re-evaluation, pattern detection, oscillation detection, topology proposals, and pattern escalation in one pass
+  - **Topology Intelligence**: detectStructuralIssues (4 types: brittle_dependency, cascade_risk, single_point_of_failure, cyclic_risk), proposeTopologyChanges (maps issues to decouple/isolate/reroute/reorder proposals)
+  - **Oscillation Detection**: detectOscillations — tracks state transitions per component, flags alternating enable/disable within detection window, locks with maxCooldownMs to break cycle
+- Implemented **Cooldown + Probe Mode** (critical fix): when strategy disabled → set cooldown = baseCooldown × 2^(disableCount-1), capped at maxCooldownMs. After cooldown → enter probe mode (allow probeSampleCount test uses). If probe success rate >= reEnableThreshold → fully re-enable. If probe fails → increase cooldown exponentially. Prevents "rigidifying through incorrect learning"
+- Implemented **Percentile Calculation**: sort values, index = floor(count * percentile), clamped to bounds
+- Implemented **Trend Calculation**: simple linear regression on last N effectiveness values using (n·Σxy - Σx·Σy) / (n·Σx² - (Σx)²), normalized to [-1, 1]
+- Exported `DEFAULT_ADAPTIVE_CONFIG` constant with 16 configurable parameters
+- Singleton pattern: `initFailureIntelligence(config?)` / `getFailureIntelligence()` via globalThis.__phoenixFailureIntelligence
+- All imports: `runtimeLog` from `@/lib/runtime-supervisor`, `FailureCategory` type from `./failureClassifier`
+- Zero external dependencies — pure TypeScript + runtime-supervisor import
+- All public methods have JSDoc, TypeScript strict, zero `any`
+- Lint clean (zero warnings/errors)
+
+Stage Summary:
+- Phoenix v9.0 Failure Intelligence Engine provides the missing intelligence layer
+- Addresses all 4 gaps from critical analysis: failure memory, runtime learning, dynamic reconfiguration, causality
+- Adaptive strategy lifecycle: track → evaluate → disable → cooldown → probe → re-enable (or increase cooldown)
+- 5 pattern detection algorithms catch recurring failures, cascades, temporal correlations, and structural dependencies
+- Every adaptive decision is traced with reason, evidence, previous/new state, and impact level
+- Oscillation detection prevents enable/disable flip-flopping with automatic locking
+- Topology intelligence proposes structural changes (decouple, isolate, reroute, reorder) based on detected patterns
+- Singleton access via globalThis for integration with existing RuntimeWatchdog → FailureIntelligence pipeline
+
+---
+Task ID: 1
+Agent: Main Orchestrator
+Task: Phoenix v9.0 — Failure Intelligence Engine (I28 + I29 + Decision Trace)
+
+Work Log:
+- Created `src/lib/execution/failureIntelligence.ts` (1741 lines) — Complete Failure Intelligence Engine
+  - 10 exported types: FailureRecord, StrategyEffectiveness, DecisionTrace, FailurePattern, TopologyChange, AdaptiveConfig, IntelligenceStats, AdaptiveEvaluationResult, StructuralIssue, OscillationWarning
+  - FailureIntelligenceEngine class with 7 subsystems: Failure Memory, Strategy Effectiveness, Decision Trace, Pattern Detection, Adaptive Evaluation, Topology Intelligence, Oscillation Detection
+  - Cooldown + Probe Mode: Exponential backoff on disable (base × 2^(n-1)), capped at maxCooldownMs. After cooldown → probe mode with probeSampleCount test uses. Re-enable only if probe rate ≥ reEnableThreshold
+  - Linear Regression Trend: (n·Σxy - Σx·Σy) / (n·Σx² - (Σx)²) normalized to [-1, 1]
+  - 5 pattern detection algorithms: recurring_component, strategy_ineffective, cascade, temporal_correlation, structural_dependency
+  - Ring buffers: Records (500), decisions (200), patterns (50)
+  - Singleton via initFailureIntelligence() / getFailureIntelligence()
+- Created `src/app/api/platform/intelligence/route.ts` (258 lines) — Intelligence API
+  - GET: 9 sections (stats, failures, strategies, decisions, patterns, structural, topology, evaluate, all)
+  - POST: 4 actions (evaluate, record_failure, resolve_failure, record_strategy)
+  - Lazy singleton init via ensureEngine()
+- Created `src/components/dashboard/FailureIntelligence/index.tsx` (1401 lines) — Dashboard UI
+  - 6 tabbed sections: Overview Stats, Strategy Effectiveness, Decision Trace, Patterns, Structural (I29), Failure History
+  - Real API integration with 8s auto-refresh
+  - framer-motion animations, loading skeletons, error states
+- Updated `src/components/dashboard/Sidebar.tsx` — Added "failure-intelligence" nav item (Sparkles icon) in Operations group
+- Updated `src/app/page.tsx` — Added FailureIntelligenceDashboard import, section title, render case, version bump to v9.0
+- Fixed `recordDecision()` return type: string → DecisionTrace (was causing Turbopack compile crash)
+- Fixed Prisma generation issue: .config file conflicting with Prisma config path → renamed to .config.bak
+- Lint clean (zero errors/warnings)
+- Verified: Health HTTP 200, Intelligence Stats HTTP 200, Intelligence All HTTP 200
+
+Stage Summary:
+- Phoenix v9.0 = Self-Adaptive Intelligence Platform (L5 → L5+)
+- I28 Adaptive Recovery Invariant: ∀ strategy S: effectiveness(S) is measured ∧ low-performing strategies are adjusted or disabled
+- I29 Structural Adaptation Invariant (preview): Topology Intelligence proposes decouple/isolate/reroute/reorder changes
+- Decision Trace: Every adaptive decision recorded with reason + evidence for full explainability
+- Cooldown + Re-evaluation prevents "rigidifying through incorrect learning"
+- Oscillation detection prevents enable/disable flip-flopping
+- Pipeline: Failure → Classification → Memory → Strategy Evaluation → Adaptation → Recovery → Learning
