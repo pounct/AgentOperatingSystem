@@ -20,7 +20,7 @@ import { ResilienceEngine } from "@/components/dashboard/ResilienceEngine";
 import { AgentRuntime } from "@/components/dashboard/AgentRuntime";
 import { PlatformView } from "@/components/dashboard/PlatformView";
 import { RuntimeObservability } from "@/components/dashboard/RuntimeObservability";
-import { FailureIntelligenceDashboard } from "@/components/dashboard/FailureIntelligence";
+import { FailureIntelligence } from "@/components/dashboard/FailureIntelligence";
 import { Button } from "@/components/ui/button";
 import { DEMO_API_KEYS } from "@/lib/phoenix-api";
 import { Moon, Sun, Key, Github, ExternalLink, Menu } from "lucide-react";
@@ -120,7 +120,7 @@ export default function Dashboard() {
       case "runtime-observability":
         return <RuntimeObservability />;
       case "failure-intelligence":
-        return <FailureIntelligenceDashboard />;
+        return <FailureIntelligence />;
       default:
         return <Overview apiKey={apiKey} />;
     }
