@@ -17,6 +17,9 @@ import type {
   TopologyChange,
   AdaptiveEvaluationResult,
   EpistemicState,
+  EpistemicRegulationState,
+  StressTestResult,
+  StressTestType,
 } from "@/lib/execution/failureIntelligence";
 
 // ── Types ────────────────────────────────────────────────────
@@ -31,6 +34,7 @@ type IntelligenceSection =
   | "topology"
   | "evaluate"
   | "epistemic"
+  | "regulation"
   | "all";
 
 interface QueryFilter {
@@ -43,7 +47,9 @@ type PostAction =
   | "evaluate"
   | "record_failure"
   | "resolve_failure"
-  | "record_strategy";
+  | "record_strategy"
+  | "regulate_epistemic"
+  | "stress_test";
 
 interface PostBody {
   action: PostAction;
@@ -61,6 +67,13 @@ interface PostBody {
   // record_strategy
   strategy?: string;
   success?: boolean;
+  // regulate_epistemic
+  regulationEnabled?: boolean;
+  modelId?: string;
+  weight?: number;
+  reason?: string;
+  // stress_test
+  testType?: "correlation_stress" | "false_consensus" | "extreme_divergence";
 }
 
 // ── Helpers ──────────────────────────────────────────────────
@@ -136,6 +149,9 @@ function getSectionData(
         throw err;
       }
     }
+    case "regulation": {
+      return engine.getRegulationState();
+    }
     case "all": {
       return {
         stats: engine.getStats(),
@@ -146,6 +162,7 @@ function getSectionData(
         structural: engine.detectStructuralIssues(),
         topology: engine.proposeTopologyChanges(),
         epistemic: engine.getEpistemicState(),
+        regulation: engine.getRegulationState(),
       };
     }
   }
@@ -160,7 +177,7 @@ export async function GET(request: NextRequest) {
 
     const validSections = new Set<string>([
       "stats", "failures", "strategies", "decisions",
-      "patterns", "structural", "topology", "evaluate", "epistemic", "all",
+      "patterns", "structural", "topology", "evaluate", "epistemic", "regulation", "all",
     ]);
 
     if (!validSections.has(section)) {
@@ -193,9 +210,9 @@ export async function POST(request: NextRequest) {
     const body = (await request.json()) as PostBody;
     const { action } = body;
 
-    if (!action || !["evaluate", "record_failure", "resolve_failure", "record_strategy"].includes(action)) {
+    if (!action || !["evaluate", "record_failure", "resolve_failure", "record_strategy", "regulate_epistemic", "stress_test"].includes(action)) {
       return NextResponse.json(
-        { success: false, error: `Invalid action "${action ?? ""}". Must be one of: evaluate, record_failure, resolve_failure, record_strategy` },
+        { success: false, error: `Invalid action "${action ?? ""}". Must be one of: evaluate, record_failure, resolve_failure, record_strategy, regulate_epistemic, stress_test` },
         { status: 400 }
       );
     }
@@ -262,6 +279,52 @@ export async function POST(request: NextRequest) {
         engine.recordStrategyUse(strategy, component, success, latencyMs);
 
         return NextResponse.json({ success: true, data: { strategy, component, success, latencyMs } });
+      }
+
+      case "regulate_epistemic": {
+        const { regulationEnabled, modelId, weight, reason } = body;
+
+        // Toggle auto-regulation
+        if (typeof regulationEnabled === "boolean") {
+          engine.setRegulationEnabled(regulationEnabled);
+          return NextResponse.json({ success: true, data: { regulationEnabled } });
+        }
+
+        // Manual weight adjustment
+        if (modelId && typeof weight === "number") {
+          const action = engine.setModelWeight(modelId, weight, reason);
+          return NextResponse.json({ success: true, data: { action } });
+        }
+
+        // Reset all weights
+        if (modelId === "*" && !weight) {
+          const action = engine.resetAllWeights(reason);
+          return NextResponse.json({ success: true, data: { action } });
+        }
+
+        // Enable a disabled model
+        if (modelId && weight === undefined) {
+          const action = engine.enableEpistemicModel(modelId, reason);
+          return NextResponse.json({ success: true, data: { action } });
+        }
+
+        return NextResponse.json(
+          { success: false, error: "Missing required parameters for regulate_epistemic. Provide: {regulationEnabled: boolean} or {modelId, weight?, reason?}" },
+          { status: 400 }
+        );
+      }
+
+      case "stress_test": {
+        const { testType } = body;
+        if (!testType || !["correlation_stress", "false_consensus", "extreme_divergence"].includes(testType)) {
+          return NextResponse.json(
+            { success: false, error: "Missing or invalid testType. Must be one of: correlation_stress, false_consensus, extreme_divergence" },
+            { status: 400 }
+          );
+        }
+
+        const result = engine.runStressTest(testType as "correlation_stress" | "false_consensus" | "extreme_divergence");
+        return NextResponse.json({ success: true, data: result });
       }
     }
   } catch (err) {

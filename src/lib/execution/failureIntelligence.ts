@@ -122,7 +122,13 @@ export interface DecisionTrace {
     | "propose_topology_change"
     | "lock_oscillation"
     | "re_evaluate_probe"
-    | "escalate_pattern";
+    | "escalate_pattern"
+    | "reduce_model_weight"
+    | "inject_model_noise"
+    | "disable_model"
+    | "force_model_divergence"
+    | "enable_model"
+    | "reset_model_weights";
   /** Human-readable reason for the decision */
   reason: string;
   /** Data that justified the decision */
@@ -434,6 +440,96 @@ export interface EpistemicState {
   dangerousZoneCount: number;
   /** Count of decisions flagged as false consensus */
   falseConsensusCount: number;
+  /** Timestamp */
+  timestamp: number;
+}
+
+// ════════════════════════════════════════════════════════════════
+// I36.5 — EPISTEMIC ACTIONABILITY TYPES
+// ════════════════════════════════════════════════════════════════
+
+/** Types of automatic regulation actions the system can take */
+export type EpistemicActionType =
+  | "reduce_weight"      // Level 1: Reduce weight of a correlated model
+  | "inject_noise"       // Level 2: Add noise to break correlation
+  | "disable_model"      // Level 3: Disable a highly correlated model
+  | "force_divergence"   // Emergency: Bias model away from consensus
+  | "enable_model"       // Re-enable a previously disabled model
+  | "reset_weights";     // Reset all weights to 1.0
+
+/** Record of an automatic epistemic regulation action */
+export interface EpistemicActionRecord {
+  /** Unique action ID */
+  id: string;
+  /** Timestamp (epoch ms) */
+  timestamp: number;
+  /** Type of action taken */
+  action: EpistemicActionType;
+  /** Target model ID */
+  modelId: string;
+  /** Paired model ID (the other model in the correlated pair) */
+  pairedModelId?: string;
+  /** Correlation value that triggered the action */
+  correlationAtAction: number;
+  /** Human-readable reason */
+  reason: string;
+  /** State before action */
+  previousState: Record<string, unknown>;
+  /** State after action */
+  newState: Record<string, unknown>;
+  /** Whether this action was automatic or manual */
+  source: "automatic" | "manual";
+  /** Whether the action successfully reduced correlation */
+  correlationReduced: boolean | null;
+  /** Correlation value after action (null if not yet measured) */
+  correlationAfterAction: number | null;
+}
+
+/** Current regulation state for the epistemic structure */
+export interface EpistemicRegulationState {
+  /** Whether auto-regulation is enabled */
+  regulationEnabled: boolean;
+  /** Per-model weight multipliers (default 1.0, reduced for correlated models) */
+  modelWeights: Record<string, number>;
+  /** Set of disabled model IDs */
+  disabledModels: string[];
+  /** All regulation actions taken (newest first) */
+  actions: EpistemicActionRecord[];
+  /** Correlation threshold for Level 1 action (reduce weight) */
+  weightReductionThreshold: number;
+  /** Correlation threshold for Level 2 action (inject noise) */
+  noiseInjectionThreshold: number;
+  /** Correlation threshold for Level 3 action (disable model) */
+  modelDisableThreshold: number;
+  /** Total automatic actions taken */
+  totalAutomaticActions: number;
+  /** Total manual actions taken */
+  totalManualActions: number;
+  /** Current worst pair correlation */
+  currentWorstPairCorrelation: number;
+  /** Timestamp */
+  timestamp: number;
+}
+
+/** Stress test type */
+export type StressTestType = "correlation_stress" | "false_consensus" | "extreme_divergence";
+
+/** Stress test result */
+export interface StressTestResult {
+  /** Test type */
+  testType: StressTestType;
+  /** Whether the test passed */
+  passed: boolean;
+  /** Description of what was tested */
+  description: string;
+  /** Measured values before test */
+  before: Record<string, number>;
+  /** Measured values after test */
+  after: Record<string, number>;
+  /** Expected conditions that must be true */
+  expectations: string[];
+  /** Which expectations passed */
+  expectationResults: Array<{ expectation: string; passed: boolean; actual: string }>;
   /** Timestamp */
   timestamp: number;
 }
@@ -1330,7 +1426,10 @@ export class FailureIntelligenceEngine {
     // 5. Propose topology changes
     const topologyChanges = this.proposeTopologyChanges();
 
-    // 6. Check for pattern-based escalation
+    // 6. I36.5: Run epistemic structure regulation
+    const regulationActions = this.regulateEpistemicStructure();
+
+    // 7. Check for pattern-based escalation
     const activePatterns = this.getActivePatterns();
     for (const pattern of activePatterns) {
       if (pattern.type === "cascade" && pattern.confidence > 0.7) {
@@ -1732,6 +1831,34 @@ export class FailureIntelligenceEngine {
   /** I35/I36: Recent epistemic assessments */
   private epistemicAssessments: EpistemicAssessment[] = [];
 
+  // ══════════════════════════════════════════════════════════
+  // I36.5 — EPISTEMIC ACTIONABILITY STATE
+  // ══════════════════════════════════════════════════════════
+
+  /** I36.5: Whether auto-regulation is enabled */
+  private regulationEnabled: boolean = true;
+
+  /** I36.5: Per-model weight multipliers (1.0 = full weight, 0.0 = no weight) */
+  private modelWeights: Map<string, number> = new Map();
+
+  /** I36.5: Set of disabled model IDs */
+  private disabledModels: Set<string> = new Set();
+
+  /** I36.5: History of regulation actions */
+  private epistemicActions: EpistemicActionRecord[] = [];
+
+  /** I36.5: Noise amplitude to inject per model (0 = no noise) */
+  private noiseAmplitudes: Map<string, number> = new Map();
+
+  /** I36.5: Correlation threshold for Level 1 action (reduce weight), default 0.5 */
+  private readonly weightReductionThreshold = 0.5;
+
+  /** I36.5: Correlation threshold for Level 2 action (inject noise), default 0.7 */
+  private readonly noiseInjectionThreshold = 0.7;
+
+  /** I36.5: Correlation threshold for Level 3 action (disable model), default 0.9 */
+  private readonly modelDisableThreshold = 0.9;
+
   /** I35: The 5 epistemically independent models */
   private readonly epistemicModels: Array<{ id: string; nature: ModelNature }> = [
     { id: "causal_graph", nature: "causal_graph" },
@@ -1937,6 +2064,446 @@ export class FailureIntelligenceEngine {
       effectiveDiversity,
       timestamp: Date.now(),
     };
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // I36.5 — EPISTEMIC ACTIONABILITY
+  // ══════════════════════════════════════════════════════════
+
+  /**
+   * I36.5: Run automatic epistemic structure regulation.
+   *
+   * Core loop: detect high correlation → choose action → execute → verify
+   *
+   * Invariant: ∀ high_correlation_pair P: ∃ action A such that correlation(P) ↓ over time
+   *
+   * Three regulation levels based on |correlation|:
+   * - Level 1 (|corr| ≥ 0.5): Reduce weight of one model in the pair
+   * - Level 2 (|corr| ≥ 0.7): Inject noise into predictions
+   * - Level 3 (|corr| ≥ 0.9): Disable the less accurate model
+   *
+   * @returns Array of regulation decisions made
+   */
+  regulateEpistemicStructure(): EpistemicActionRecord[] {
+    if (!this.regulationEnabled) return [];
+
+    const actions: EpistemicActionRecord[] = [];
+    const now = Date.now();
+    const globalCorr = this.computeGlobalCorrelationMatrix();
+    const { worstPair, correlations, modelIds } = globalCorr;
+
+    // ── Check ALL pairs, not just worst pair ─────────────────
+    for (let i = 0; i < modelIds.length; i++) {
+      for (let j = i + 1; j < modelIds.length; j++) {
+        const absCorr = Math.abs(correlations[i][j]);
+        const modelA = modelIds[i];
+        const modelB = modelIds[j];
+
+        if (absCorr < this.weightReductionThreshold) continue;
+        if (this.disabledModels.has(modelA) || this.disabledModels.has(modelB)) continue;
+
+        // Choose which model to regulate (the one with lower weight, or arbitrary)
+        const weightA = this.modelWeights.get(modelA) ?? 1.0;
+        const weightB = this.modelWeights.get(modelB) ?? 1.0;
+        const target = weightA <= weightB ? modelA : modelB;
+        const paired = target === modelA ? modelB : modelA;
+
+        // ── Level 3: Disable model (|corr| ≥ 0.9) ───────────
+        if (absCorr >= this.modelDisableThreshold) {
+          const prevWeight = this.modelWeights.get(target) ?? 1.0;
+          const prevState = { weight: prevWeight, disabled: false, correlation: absCorr };
+
+          this.disabledModels.add(target);
+          this.modelWeights.set(target, 0);
+          this.noiseAmplitudes.delete(target);
+
+          const action = this.recordEpistemicAction({
+            timestamp: now,
+            action: "disable_model",
+            modelId: target,
+            pairedModelId: paired,
+            correlationAtAction: absCorr,
+            reason: `|corr(${target},${paired})| = ${absCorr.toFixed(3)} ≥ ${this.modelDisableThreshold} → model disabled to break epistemic coupling`,
+            previousState: prevState,
+            newState: { weight: 0, disabled: true },
+            source: "automatic",
+          });
+          actions.push(action);
+
+          runtimeLog("warn", `I36.5 LEVEL 3: Disabled model "${target}" (corr with "${paired}": ${absCorr.toFixed(3)})`, {
+            component: "EpistemicRegulator",
+          });
+          continue;
+        }
+
+        // ── Level 2: Inject noise (|corr| ≥ 0.7) ────────────
+        if (absCorr >= this.noiseInjectionThreshold) {
+          const prevNoise = this.noiseAmplitudes.get(target) ?? 0;
+          const newNoise = Math.min(0.3, prevNoise + 0.05);
+          const prevState = { noiseAmplitude: prevNoise, correlation: absCorr };
+
+          this.noiseAmplitudes.set(target, newNoise);
+
+          // Also reduce weight slightly
+          const currentWeight = this.modelWeights.get(target) ?? 1.0;
+          const newWeight = Math.max(0.3, currentWeight - 0.1);
+          this.modelWeights.set(target, newWeight);
+
+          const action = this.recordEpistemicAction({
+            timestamp: now,
+            action: "inject_noise",
+            modelId: target,
+            pairedModelId: paired,
+            correlationAtAction: absCorr,
+            reason: `|corr(${target},${paired})| = ${absCorr.toFixed(3)} ≥ ${this.noiseInjectionThreshold} → noise ${prevNoise.toFixed(2)}→${newNoise.toFixed(2)}, weight ${currentWeight.toFixed(2)}→${newWeight.toFixed(2)}`,
+            previousState: prevState,
+            newState: { noiseAmplitude: newNoise, weight: newWeight },
+            source: "automatic",
+          });
+          actions.push(action);
+
+          runtimeLog("warn", `I36.5 LEVEL 2: Noise injection on "${target}" (corr with "${paired}": ${absCorr.toFixed(3)}, noise: ${newNoise.toFixed(2)})`, {
+            component: "EpistemicRegulator",
+          });
+          continue;
+        }
+
+        // ── Level 1: Reduce weight (|corr| ≥ 0.5) ────────────
+        if (absCorr >= this.weightReductionThreshold) {
+          const currentWeight = this.modelWeights.get(target) ?? 1.0;
+          // Reduce weight proportional to correlation severity
+          const reduction = (absCorr - this.weightReductionThreshold) * 0.5;
+          const newWeight = Math.max(0.3, currentWeight - reduction);
+          const prevState = { weight: currentWeight, correlation: absCorr };
+
+          this.modelWeights.set(target, newWeight);
+
+          const action = this.recordEpistemicAction({
+            timestamp: now,
+            action: "reduce_weight",
+            modelId: target,
+            pairedModelId: paired,
+            correlationAtAction: absCorr,
+            reason: `|corr(${target},${paired})| = ${absCorr.toFixed(3)} ≥ ${this.weightReductionThreshold} → weight ${currentWeight.toFixed(2)}→${newWeight.toFixed(2)}`,
+            previousState: prevState,
+            newState: { weight: newWeight },
+            source: "automatic",
+          });
+          actions.push(action);
+
+          runtimeLog("info", `I36.5 LEVEL 1: Weight reduction on "${target}" (corr with "${paired}": ${absCorr.toFixed(3)}, weight: ${newWeight.toFixed(2)})`, {
+            component: "EpistemicRegulator",
+          });
+        }
+      }
+    }
+
+    return actions;
+  }
+
+  /**
+   * I36.5: Get the full regulation state snapshot.
+   */
+  getRegulationState(): EpistemicRegulationState {
+    const globalCorr = this.computeGlobalCorrelationMatrix();
+    const totalAuto = this.epistemicActions.filter(a => a.source === "automatic").length;
+    const totalManual = this.epistemicActions.filter(a => a.source === "manual").length;
+
+    const weights: Record<string, number> = {};
+    for (const model of this.epistemicModels) {
+      weights[model.id] = this.modelWeights.get(model.id) ?? 1.0;
+    }
+
+    return {
+      regulationEnabled: this.regulationEnabled,
+      modelWeights: weights,
+      disabledModels: [...this.disabledModels],
+      actions: [...this.epistemicActions].reverse().slice(0, 30),
+      weightReductionThreshold: this.weightReductionThreshold,
+      noiseInjectionThreshold: this.noiseInjectionThreshold,
+      modelDisableThreshold: this.modelDisableThreshold,
+      totalAutomaticActions: totalAuto,
+      totalManualActions: totalManual,
+      currentWorstPairCorrelation: globalCorr.worstPair.absCorrelation,
+      timestamp: Date.now(),
+    };
+  }
+
+  /**
+   * I36.5: Enable or disable auto-regulation.
+   */
+  setRegulationEnabled(enabled: boolean): void {
+    this.regulationEnabled = enabled;
+    runtimeLog("info", `I36.5 auto-regulation ${enabled ? "ENABLED" : "DISABLED"}`, {
+      component: "EpistemicRegulator",
+    });
+  }
+
+  /**
+   * I36.5: Manually set a model's weight.
+   */
+  setModelWeight(modelId: string, weight: number, reason?: string): EpistemicActionRecord | null {
+    const prevWeight = this.modelWeights.get(modelId) ?? 1.0;
+    const clampedWeight = Math.max(0, Math.min(1, weight));
+
+    if (Math.abs(prevWeight - clampedWeight) < 0.001) return null;
+
+    this.modelWeights.set(modelId, clampedWeight);
+
+    if (clampedWeight === 0) {
+      this.disabledModels.add(modelId);
+    } else {
+      this.disabledModels.delete(modelId);
+    }
+
+    return this.recordEpistemicAction({
+      timestamp: Date.now(),
+      action: clampedWeight === 0 ? "disable_model" : "reduce_weight",
+      modelId,
+      correlationAtAction: this.computePairCorrelation(modelId),
+      reason: reason ?? `Manual weight adjustment: ${prevWeight.toFixed(2)} → ${clampedWeight.toFixed(2)}`,
+      previousState: { weight: prevWeight },
+      newState: { weight: clampedWeight },
+      source: "manual",
+    });
+  }
+
+  /**
+   * I36.5: Manually enable a disabled model.
+   */
+  enableEpistemicModel(modelId: string, reason?: string): EpistemicActionRecord | null {
+    if (!this.disabledModels.has(modelId)) return null;
+
+    this.disabledModels.delete(modelId);
+    this.modelWeights.set(modelId, 1.0);
+    this.noiseAmplitudes.delete(modelId);
+
+    return this.recordEpistemicAction({
+      timestamp: Date.now(),
+      action: "enable_model",
+      modelId,
+      correlationAtAction: 0,
+      reason: reason ?? `Manual re-enable of "${modelId}"`,
+      previousState: { weight: 0, disabled: true },
+      newState: { weight: 1.0, disabled: false },
+      source: "manual",
+    });
+  }
+
+  /**
+   * I36.5: Reset all model weights to 1.0.
+   */
+  resetAllWeights(reason?: string): EpistemicActionRecord {
+    const prevWeights: Record<string, number> = {};
+    for (const model of this.epistemicModels) {
+      prevWeights[model.id] = this.modelWeights.get(model.id) ?? 1.0;
+      this.modelWeights.set(model.id, 1.0);
+      this.noiseAmplitudes.delete(model.id);
+    }
+    this.disabledModels.clear();
+
+    return this.recordEpistemicAction({
+      timestamp: Date.now(),
+      action: "reset_weights",
+      modelId: "*",
+      correlationAtAction: 0,
+      reason: reason ?? "Manual reset of all model weights",
+      previousState: prevWeights,
+      newState: { weights: Object.fromEntries(this.epistemicModels.map(m => [m.id, 1.0])) },
+      source: "manual",
+    });
+  }
+
+  /**
+   * I36.5: Run a stress test to verify system behavior.
+   *
+   * Test 1 — Correlation Stress: Force all models to agree → verify confidence collapses
+   * Test 2 — False Consensus: Force agreement on bad data → verify falseConsensus flag
+   * Test 3 — Extreme Divergence: Force models to disagree → verify confidence drops
+   */
+  runStressTest(testType: StressTestType): StressTestResult {
+    const now = Date.now();
+
+    // ── Measure BEFORE state ──────────────────────────────────
+    const beforeState = this.getEpistemicState();
+    const beforeWorstCorr = beforeState.globalCorrelation.worstPair.absCorrelation;
+    const beforeAvgConf = beforeState.assessments.length > 0
+      ? beforeState.assessments.reduce((s, a) => s + a.correctedConfidence, 0) / beforeState.assessments.length
+      : 0;
+    const beforeDiv = beforeState.globalDiversity;
+
+    const before: Record<string, number> = {
+      worstPairCorrelation: beforeWorstCorr,
+      avgConfidence: beforeAvgConf,
+      globalDiversity: beforeDiv,
+      falseConsensusCount: beforeState.falseConsensusCount,
+      dangerousZoneCount: beforeState.dangerousZoneCount,
+    };
+
+    // ── Manipulate state based on test type ───────────────────
+    switch (testType) {
+      case "correlation_stress": {
+        // Force all models to have identical error histories → high correlation
+        const forcedErrors = Array.from({ length: 20 }, (_, i) => Math.sin(i * 0.5) * 0.3);
+        for (const model of this.epistemicModels) {
+          this.modelErrorHistories.set(model.id, [...forcedErrors]);
+        }
+        break;
+      }
+      case "false_consensus": {
+        // Force low divergence (all errors near 0) + low diversity
+        const uniformErrors = Array.from({ length: 20 }, () => (Math.random() - 0.5) * 0.02);
+        for (const model of this.epistemicModels) {
+          this.modelErrorHistories.set(model.id, [...uniformErrors]);
+        }
+        break;
+      }
+      case "extreme_divergence": {
+        // Force each model to have wildly different error patterns
+        this.epistemicModels.forEach((model, i) => {
+          const offset = i * 2.0;
+          const divergentErrors = Array.from({ length: 20 }, (_, j) => Math.sin(j * 0.8 + offset) * 0.9);
+          this.modelErrorHistories.set(model.id, divergentErrors);
+        });
+        break;
+      }
+    }
+
+    // ── Run assessment after manipulation ─────────────────────
+    const assessment = this.assessEpistemicState(`stress_test_${testType}`, {
+      strategyEffectiveness: 0.3,
+      patternConfidence: 0.2,
+      recentFailureCount: 3,
+    });
+
+    // ── Measure AFTER state ───────────────────────────────────
+    const afterState = this.getEpistemicState();
+    const afterWorstCorr = afterState.globalCorrelation.worstPair.absCorrelation;
+    const afterAvgConf = afterState.assessments.length > 0
+      ? afterState.assessments.reduce((s, a) => s + a.correctedConfidence, 0) / afterState.assessments.length
+      : 0;
+    const afterDiv = afterState.globalDiversity;
+
+    const after: Record<string, number> = {
+      worstPairCorrelation: afterWorstCorr,
+      avgConfidence: afterAvgConf,
+      globalDiversity: afterDiv,
+      falseConsensusCount: afterState.falseConsensusCount,
+      dangerousZoneCount: afterState.dangerousZoneCount,
+    };
+
+    // ── Evaluate expectations ──────────────────────────────────
+    const expectations: Array<{ expectation: string; passed: boolean; actual: string }> = [];
+
+    switch (testType) {
+      case "correlation_stress": {
+        expectations.push({
+          expectation: "worstPairCorrelation should be HIGH (≥ 0.5)",
+          passed: afterWorstCorr >= 0.5,
+          actual: `worstPairCorrelation = ${afterWorstCorr.toFixed(3)}`,
+        });
+        expectations.push({
+          expectation: "confidence should COLLAPSE (avgConfidence < 0.5)",
+          passed: afterAvgConf < 0.5,
+          actual: `avgConfidence = ${afterAvgConf.toFixed(3)}`,
+        });
+        expectations.push({
+          expectation: "diversity should DROP (globalDiversity < 0.6)",
+          passed: afterDiv < 0.6,
+          actual: `globalDiversity = ${afterDiv.toFixed(3)}`,
+        });
+        break;
+      }
+      case "false_consensus": {
+        expectations.push({
+          expectation: "falseConsensus should be DETECTED (count > 0)",
+          passed: afterState.falseConsensusCount > 0,
+          actual: `falseConsensusCount = ${afterState.falseConsensusCount}`,
+        });
+        expectations.push({
+          expectation: "divergence should be LOW (< 0.15)",
+          passed: assessment.divergence.divergence < 0.15,
+          actual: `divergence = ${assessment.divergence.divergence.toFixed(3)}`,
+        });
+        break;
+      }
+      case "extreme_divergence": {
+        expectations.push({
+          expectation: "divergence should be HIGH (> 0.2)",
+          passed: assessment.divergence.divergence > 0.2,
+          actual: `divergence = ${assessment.divergence.divergence.toFixed(3)}`,
+        });
+        expectations.push({
+          expectation: "confidence should be LOW (correctedConfidence < 0.5)",
+          passed: assessment.correctedConfidence < 0.5,
+          actual: `correctedConfidence = ${assessment.correctedConfidence.toFixed(3)}`,
+        });
+        expectations.push({
+          expectation: "worstPairCorrelation should be LOW (< 0.3)",
+          passed: afterWorstCorr < 0.3,
+          actual: `worstPairCorrelation = ${afterWorstCorr.toFixed(3)}`,
+        });
+        break;
+      }
+    }
+
+    const allPassed = expectations.every(e => e.passed);
+
+    runtimeLog(
+      allPassed ? "info" : "warn",
+      `I36.5 Stress Test "${testType}": ${allPassed ? "PASSED" : "FAILED"} (${expectations.filter(e => e.passed).length}/${expectations.length} expectations)`,
+      { component: "EpistemicRegulator" }
+    );
+
+    return {
+      testType,
+      passed: allPassed,
+      description: testType === "correlation_stress"
+        ? "Force all models to agree → verify confidence collapse & correlation rise"
+        : testType === "false_consensus"
+          ? "Force uniform low-divergence agreement → verify falseConsensus detection"
+          : "Force models to disagree wildly → verify divergence rises & confidence drops",
+      before,
+      after,
+      expectations: expectations.map(e => e.expectation),
+      expectationResults: expectations,
+      timestamp: now,
+    };
+  }
+
+  /**
+   * I36.5: Record an epistemic regulation action.
+   */
+  private recordEpistemicAction(action: Omit<EpistemicActionRecord, "id" | "correlationReduced" | "correlationAfterAction">): EpistemicActionRecord {
+    const id = generateId();
+    const record: EpistemicActionRecord = {
+      ...action,
+      id,
+      correlationReduced: null,
+      correlationAfterAction: null,
+    };
+
+    this.epistemicActions.push(record);
+    if (this.epistemicActions.length > 100) {
+      this.epistemicActions.shift();
+    }
+
+    return record;
+  }
+
+  /**
+   * I36.5: Compute correlation for a specific model pair.
+   */
+  private computePairCorrelation(modelId: string): number {
+    const errors = this.modelErrorHistories.get(modelId) ?? [];
+    let maxCorr = 0;
+    for (const model of this.epistemicModels) {
+      if (model.id === modelId) continue;
+      const otherErrors = this.modelErrorHistories.get(model.id) ?? [];
+      const corr = Math.abs(this.pearsonCorrelation(errors, otherErrors));
+      if (corr > maxCorr) maxCorr = corr;
+    }
+    return maxCorr;
   }
 
   /**

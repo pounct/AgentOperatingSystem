@@ -17,6 +17,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
 import {
   GitBranch,
   Zap,
@@ -29,6 +30,17 @@ import {
   ShieldAlert,
   Eye,
   TriangleAlert,
+  Play,
+  RotateCcw,
+  ToggleLeft,
+  ToggleRight,
+  Gauge,
+  Cpu,
+  CheckCircle2,
+  XCircle,
+  Wrench,
+  ArrowDownUp,
+  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -671,6 +683,511 @@ function WorstPairAlert({ worstPair }: { worstPair: WorstPair }) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// I36.5 — EPISTEMIC ACTIONABILITY TYPES
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type EpistemicActionType =
+  | "reduce_weight"
+  | "inject_noise"
+  | "disable_model"
+  | "force_divergence"
+  | "enable_model"
+  | "reset_weights";
+
+interface EpistemicActionRecord {
+  id: string;
+  timestamp: number;
+  action: EpistemicActionType;
+  modelId: string;
+  pairedModelId?: string;
+  correlationAtAction: number;
+  reason: string;
+  previousState: Record<string, unknown>;
+  newState: Record<string, unknown>;
+  source: "automatic" | "manual";
+  correlationReduced: boolean | null;
+  correlationAfterAction: number | null;
+}
+
+interface EpistemicRegulationState {
+  regulationEnabled: boolean;
+  modelWeights: Record<string, number>;
+  disabledModels: string[];
+  actions: EpistemicActionRecord[];
+  weightReductionThreshold: number;
+  noiseInjectionThreshold: number;
+  modelDisableThreshold: number;
+  totalAutomaticActions: number;
+  totalManualActions: number;
+  currentWorstPairCorrelation: number;
+  timestamp: number;
+}
+
+interface StressTestResult {
+  testType: string;
+  passed: boolean;
+  description: string;
+  before: Record<string, number>;
+  after: Record<string, number>;
+  expectations: string[];
+  expectationResults: Array<{ expectation: string; passed: boolean; actual: string }>;
+  timestamp: number;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// REGULATION PANEL (I36.5)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const ACTION_ICONS: Record<string, React.ReactNode> = {
+  reduce_weight: <ArrowDownUp className="h-3.5 w-3.5" />,
+  inject_noise: <Sparkles className="h-3.5 w-3.5" />,
+  disable_model: <ShieldOff className="h-3.5 w-3.5" />,
+  force_divergence: <Zap className="h-3.5 w-3.5" />,
+  enable_model: <CheckCircle2 className="h-3.5 w-3.5" />,
+  reset_weights: <RotateCcw className="h-3.5 w-3.5" />,
+};
+
+const ACTION_COLORS: Record<string, string> = {
+  reduce_weight: "text-amber-600 dark:text-amber-400",
+  inject_noise: "text-sky-600 dark:text-sky-400",
+  disable_model: "text-rose-600 dark:text-rose-400",
+  force_divergence: "text-orange-600 dark:text-orange-400",
+  enable_model: "text-emerald-600 dark:text-emerald-400",
+  reset_weights: "text-violet-600 dark:text-violet-400",
+};
+
+const STRESS_TEST_CONFIG: Record<string, { label: string; description: string; color: string }> = {
+  correlation_stress: {
+    label: "Correlation Stress",
+    description: "Force all models to agree → verify confidence collapse",
+    color: "text-rose-600 dark:text-rose-400",
+  },
+  false_consensus: {
+    label: "False Consensus",
+    description: "Force uniform agreement → verify falseConsensus detection",
+    color: "text-amber-600 dark:text-amber-400",
+  },
+  extreme_divergence: {
+    label: "Extreme Divergence",
+    description: "Force models to disagree → verify confidence drops",
+    color: "text-sky-600 dark:text-sky-400",
+  },
+};
+
+function RegulationPanel() {
+  const [regulation, setRegulation] = useState<EpistemicRegulationState | null>(null);
+  const [stressResult, setStressResult] = useState<StressTestResult | null>(null);
+  const [runningTest, setRunningTest] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [showActions, setShowActions] = useState(false);
+
+  const fetchRegulation = async () => {
+    try {
+      const res = await fetch("/api/platform/intelligence?section=regulation");
+      const json = await res.json();
+      if (json.success) setRegulation(json.data);
+    } catch (err) {
+      console.error("Failed to fetch regulation state", err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useState(() => { void fetchRegulation(); });
+
+  const toggleRegulation = async () => {
+    if (!regulation) return;
+    const newVal = !regulation.regulationEnabled;
+    await fetch("/api/platform/intelligence", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "regulate_epistemic", regulationEnabled: newVal }),
+    });
+    setRegulation({ ...regulation, regulationEnabled: newVal });
+  };
+
+  const resetWeights = async () => {
+    await fetch("/api/platform/intelligence", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "regulate_epistemic", modelId: "*", reason: "UI reset" }),
+    });
+    setStressResult(null);
+    setLoading(true);
+    void fetchRegulation();
+  };
+
+  const runStressTest = async (testType: string) => {
+    setRunningTest(testType);
+    setStressResult(null);
+    try {
+      const res = await fetch("/api/platform/intelligence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "stress_test", testType }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setStressResult(json.data);
+      }
+    } catch (err) {
+      console.error("Stress test failed", err);
+    } finally {
+      setRunningTest(null);
+      setLoading(true);
+      void fetchRegulation();
+    }
+  };
+
+  if (loading && !regulation) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-48 w-full rounded-lg" />
+        <Skeleton className="h-64 w-full rounded-lg" />
+      </div>
+    );
+  }
+
+  if (!regulation) return null;
+
+  const { modelWeights, disabledModels, actions } = regulation;
+
+  return (
+    <div className="space-y-4">
+      {/* ─── REGULATION HEADER ─── */}
+      <div className="flex items-center gap-2">
+        <Wrench className="h-5 w-5 text-orange-500" />
+        <div>
+          <h3 className="text-sm font-semibold">I36.5 — Epistemic Actionability</h3>
+          <p className="text-[10px] text-muted-foreground">
+            ∀ high_correlation_pair P: ∃ action A such that correlation(P) ↓ over time
+          </p>
+        </div>
+      </div>
+
+      {/* ─── REGULATION CONTROLS ─── */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Auto-regulation toggle */}
+        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={0}>
+          <Card className={cn(
+            "overflow-hidden border",
+            regulation.regulationEnabled
+              ? "border-emerald-300 dark:border-emerald-700"
+              : "border-rose-300 dark:border-rose-700"
+          )}>
+            <CardHeader className="pb-2">
+              <CardDescription className="text-[10px] uppercase tracking-wider">
+                Auto-Regulation
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <motion.div
+                  animate={{ opacity: regulation.regulationEnabled ? [1, 0.5, 1] : 0.3 }}
+                  transition={{ repeat: Infinity, duration: 2 }}
+                  className={cn(
+                    "h-2.5 w-2.5 rounded-full",
+                    regulation.regulationEnabled ? "bg-emerald-500" : "bg-rose-500"
+                  )}
+                />
+                <span className={cn(
+                  "text-sm font-bold",
+                  regulation.regulationEnabled ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                )}>
+                  {regulation.regulationEnabled ? "ACTIVE" : "DISABLED"}
+                </span>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={toggleRegulation}
+              >
+                {regulation.regulationEnabled
+                  ? <><ToggleRight className="h-3.5 w-3.5 mr-1" /> On</>
+                  : <><ToggleLeft className="h-3.5 w-3.5 mr-1" /> Off</>
+                }
+              </Button>
+            </CardContent>
+          </Card>
+        </motion.div>
+
+        {/* Action counters */}
+        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={1}>
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription className="text-[10px] uppercase tracking-wider">
+                Actions Taken
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center gap-4">
+                <div>
+                  <p className="text-lg font-bold text-violet-600 dark:text-violet-400">
+                    {regulation.totalAutomaticActions}
+                  </p>
+                  <p className="text-[9px] text-muted-foreground">automatic</p>
+                </div>
+                <div className="w-px h-8 bg-border" />
+                <div>
+                  <p className="text-lg font-bold text-sky-600 dark:text-sky-400">
+                    {regulation.totalManualActions}
+                  </p>
+                  <p className="text-[9px] text-muted-foreground">manual</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </motion.div>
+
+        {/* Thresholds */}
+        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={2}>
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription className="text-[10px] uppercase tracking-wider">
+                <Gauge className="h-3 w-3 inline mr-1" />
+                Thresholds
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-1.5 text-[10px]">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">L1: Weight reduction</span>
+                  <span className="font-mono font-semibold">|corr| ≥ {regulation.weightReductionThreshold}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">L2: Noise injection</span>
+                  <span className="font-mono font-semibold">|corr| ≥ {regulation.noiseInjectionThreshold}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">L3: Model disable</span>
+                  <span className="font-mono font-semibold">|corr| ≥ {regulation.modelDisableThreshold}</span>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </motion.div>
+      </div>
+
+      {/* ─── MODEL WEIGHTS ─── */}
+      <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={3}>
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Cpu className="h-4 w-4 text-orange-500" />
+                <CardTitle className="text-sm font-semibold">Model Weights & Status</CardTitle>
+              </div>
+              <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={resetWeights}>
+                <RotateCcw className="h-3 w-3" />
+                Reset All
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              {Object.entries(modelWeights).map(([modelId, weight]) => {
+                const nature = modelId as ModelNature;
+                const display = MODEL_DISPLAY[nature];
+                const isDisabled = disabledModels.includes(modelId);
+                const isReduced = weight < 1.0 && !isDisabled;
+
+                return (
+                  <div key={modelId} className="flex items-center gap-3">
+                    <div className="flex items-center gap-1.5 w-28 shrink-0">
+                      <div className={cn(
+                        "flex items-center justify-center h-6 w-6 rounded-full shrink-0",
+                        isDisabled ? "bg-rose-500/20" : isReduced ? "bg-amber-500/20" : "bg-emerald-500/20"
+                      )}>
+                        {display?.icon ?? <Brain className="h-3 w-3" />}
+                      </div>
+                      <span className={cn(
+                        "text-xs font-medium truncate",
+                        display?.color,
+                        isDisabled && "line-through opacity-50"
+                      )}>
+                        {display?.label ?? modelId}
+                      </span>
+                    </div>
+
+                    <div className="flex-1">
+                      <div className="h-2 bg-muted rounded-full overflow-hidden">
+                        <motion.div
+                          className={cn(
+                            "h-full rounded-full transition-colors",
+                            isDisabled ? "bg-rose-500" : isReduced ? "bg-amber-500" : "bg-emerald-500"
+                          )}
+                          initial={{ width: 0 }}
+                          animate={{ width: `${weight * 100}%` }}
+                          transition={{ duration: 0.5 }}
+                        />
+                      </div>
+                    </div>
+
+                    <span className={cn(
+                      "text-xs font-mono font-semibold w-12 text-right",
+                      isDisabled ? "text-rose-500" : isReduced ? "text-amber-500" : "text-emerald-600 dark:text-emerald-400"
+                    )}>
+                      {(weight * 100).toFixed(0)}%
+                    </span>
+
+                    {isDisabled && (
+                      <Badge className="text-[9px] bg-rose-500/15 text-rose-600 border-rose-200 px-1.5 py-0">
+                        DISABLED
+                      </Badge>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      </motion.div>
+
+      {/* ─── STRESS TESTS ─── */}
+      <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={4}>
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center gap-2">
+              <Play className="h-4 w-4 text-violet-500" />
+              <CardTitle className="text-sm font-semibold">Runtime Stress Tests</CardTitle>
+            </div>
+            <p className="text-[10px] text-muted-foreground">
+              Verify I36.5 behavior: confidence collapse, false consensus detection, divergence impact
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {Object.entries(STRESS_TEST_CONFIG).map(([type, config]) => (
+                <Button
+                  key={type}
+                  variant="outline"
+                  size="sm"
+                  className={cn("h-auto py-2 text-xs gap-1.5 border-dashed", config.color)}
+                  disabled={runningTest !== null}
+                  onClick={() => void runStressTest(type)}
+                >
+                  {runningTest === type ? (
+                    <><Cpu className="h-3.5 w-3.5 animate-spin" /> Running...</>
+                  ) : (
+                    <><Play className="h-3.5 w-3.5" /> {config.label}</>
+                  )}
+                </Button>
+              ))}
+            </div>
+
+            {/* Stress test result */}
+            {stressResult && (
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                className={cn(
+                  "rounded-lg border p-3",
+                  stressResult.passed
+                    ? "bg-emerald-500/5 border-emerald-200 dark:border-emerald-800"
+                    : "bg-rose-500/5 border-rose-200 dark:border-rose-800"
+                )}
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-1.5">
+                    {stressResult.passed
+                      ? <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                      : <XCircle className="h-4 w-4 text-rose-600 dark:text-rose-400" />}
+                    <span className={cn(
+                      "text-xs font-bold",
+                      stressResult.passed ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                    )}>
+                      {STRESS_TEST_CONFIG[stressResult.testType]?.label ?? stressResult.testType}: {stressResult.passed ? "PASSED" : "FAILED"}
+                    </span>
+                  </div>
+                  <span className="text-[9px] text-muted-foreground">
+                    {stressResult.expectationResults.filter(e => e.passed).length}/{stressResult.expectationResults.length} expectations
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  {stressResult.expectationResults.map((exp, i) => (
+                    <div key={i} className="flex items-center gap-1.5 text-[10px]">
+                      {exp.passed
+                        ? <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0" />
+                        : <XCircle className="h-3 w-3 text-rose-500 shrink-0" />}
+                      <span className={cn("truncate", exp.passed ? "text-muted-foreground" : "text-rose-600 dark:text-rose-400")}>
+                        {exp.expectation}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+          </CardContent>
+        </Card>
+      </motion.div>
+
+      {/* ─── ACTION LOG ─── */}
+      {actions.length > 0 && (
+        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={5}>
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Gauge className="h-4 w-4 text-sky-500" />
+                  <CardTitle className="text-sm font-semibold">Action Log</CardTitle>
+                  <Badge variant="outline" className="text-[10px]">
+                    {actions.length}
+                  </Badge>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Collapsible open={showActions} onOpenChange={setShowActions}>
+                {!showActions && actions.length > 3 && (
+                  <CollapsibleTrigger asChild>
+                    <button className="w-full text-[10px] text-muted-foreground hover:text-foreground transition-colors py-1 text-left">
+                      Latest 3 of {actions.length} actions — click to expand
+                    </button>
+                  </CollapsibleTrigger>
+                )}
+                <CollapsibleContent>
+                  <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                    {(showActions ? actions : actions.slice(0, 3)).map((action) => (
+                      <div
+                        key={action.id}
+                        className="flex items-center gap-2 p-2 rounded bg-muted/30 text-xs"
+                      >
+                        <div className={cn(
+                          "flex items-center justify-center h-6 w-6 rounded-full shrink-0",
+                          action.source === "automatic" ? "bg-violet-500/15" : "bg-sky-500/15"
+                        )}>
+                          <span className={cn("text-[10px]", ACTION_COLORS[action.action] ?? "text-muted-foreground")}>
+                            {ACTION_ICONS[action.action] ?? <Cpu className="h-3 w-3" />}
+                          </span>
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium truncate">{action.action.replace(/_/g, " ")}</span>
+                            <Badge variant="outline" className="text-[9px] px-1 py-0">
+                              {action.source}
+                            </Badge>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground truncate">{action.reason}</p>
+                        </div>
+                        <span className="text-[9px] text-muted-foreground whitespace-nowrap">
+                          {relativeTime(action.timestamp)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            </CardContent>
+          </Card>
+        </motion.div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -948,6 +1465,9 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
           </div>
         )}
       </div>
+
+      {/* ─── I36.5 REGULATION PANEL ─── */}
+      <RegulationPanel />
 
       {/* ─── MODEL REGISTRY ─── */}
       <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={6}>
