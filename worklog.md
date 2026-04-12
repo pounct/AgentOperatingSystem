@@ -1572,3 +1572,35 @@ Stage Summary:
 - Cooldown + Re-evaluation prevents "rigidifying through incorrect learning"
 - Oscillation detection prevents enable/disable flip-flopping
 - Pipeline: Failure → Classification → Memory → Strategy Evaluation → Adaptation → Recovery → Learning
+
+---
+Task ID: epistemic-tab
+Agent: Main Orchestrator
+Task: Create isolated EpistemicTab (I35+I36) with correlation heatmap, confidence breakdown, and assessment cards
+
+Work Log:
+- Audited full codebase: engine (failureIntelligence.ts ~2272 lines), API route (intelligence/route.ts), UI (index.tsx ~1520 lines)
+- Found: Engine has full I35+I36 implementation (5 epistemic models, Pearson correlation, dangerous zone detection)
+- Found: API has `section=epistemic` handler returning EpistemicState
+- Found: UI has tab trigger at line 1232 but `<TabsContent value="epistemic">` completely missing
+- Found: Epistemic types duplicated in UI (not imported from engine)
+- Fixed duplicate MODEL_DISPLAY/RISK_COLORS/TRUTH_COLORS constants (from prior session)
+- Created `src/components/dashboard/FailureIntelligence/tabs/` directory
+- Created `EpistemicTab.tsx` — isolated, production-ready component (~500 lines)
+  - CorrelationHeatmap: NxN grid with heat colors (green=independent, amber=moderate, rose=correlated)
+  - ConfidenceBreakdown: step-by-step formula visualization (baseConf × diversity = final)
+  - AssessmentCard: truth level, corrected confidence, dangerous zone conditions, per-model predictions
+  - EpistemicSkeleton: loading state skeleton
+  - 4 global score cards: Diversity, Avg Correlation, Corrected Confidence, Dangerous Zones
+  - Model Registry: 5 models with epistemology labels
+- Wired EpistemicTab into index.tsx: import + TabsContent with fallback skeleton
+- Build: ✓ Compiled, API returns valid EpistemicState data
+- Formula verified: effectiveDiversity = 1 - avgCorrelation, finalConfidence = baseConfidence × diversityScore
+
+Stage Summary:
+- Epistemic tab now renders with full I35+I36 observability
+- Architecture follows user-specified pattern: isolated EpistemicTab, not coupled to main component
+- Correlation heatmap is the visual heart of I36
+- Confidence breakdown makes the formula visible
+- No epistemic types imported from engine (isolated, avoids coupling)
+

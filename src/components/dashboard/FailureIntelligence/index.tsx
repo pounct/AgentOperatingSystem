@@ -64,6 +64,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EpistemicTab, EpistemicSkeleton } from "./tabs/EpistemicTab";
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES — Matching the real API response shapes from FailureIntelligenceEngine
@@ -1503,6 +1504,14 @@ export function FailureIntelligence() {
               )}
             </motion.div>
           </AnimatePresence>
+        </TabsContent>
+
+        <TabsContent value="epistemic">
+          {epistemicState ? (
+            <EpistemicTab state={epistemicState} />
+          ) : (
+            <EpistemicSkeleton />
+          )}
         </TabsContent>
       </Tabs>
     </div>
