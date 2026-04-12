@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import {
   Card,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -27,6 +28,7 @@ import {
   AlertTriangle,
   ShieldAlert,
   Eye,
+  TriangleAlert,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -58,11 +60,21 @@ interface DivergenceAnalysis {
   timestamp: number;
 }
 
+interface WorstPair {
+  modelA: string;
+  modelB: string;
+  absCorrelation: number;
+  correlation: number;
+}
+
 interface CorrelationMatrix {
   modelIds: string[];
   correlations: number[][];
   averageCorrelation: number;
   diversityScore: number;
+  maxCorrelation: number;
+  worstPair: WorstPair;
+  effectiveDiversity: number;
   timestamp: number;
 }
 
@@ -72,6 +84,7 @@ interface EpistemicAssessment {
   correlationMatrix: CorrelationMatrix;
   baseConfidence: number;
   diversityScore: number;
+  effectiveDiversity: number;
   correctedConfidence: number;
   truth: {
     mean: number;
@@ -81,6 +94,7 @@ interface EpistemicAssessment {
   };
   dangerousZone: {
     isDangerous: boolean;
+    falseConsensus: boolean;
     conditions: string[];
     riskLevel: "safe" | "elevated" | "high" | "critical";
   };
@@ -94,7 +108,9 @@ export interface EpistemicState {
   assessments: EpistemicAssessment[];
   globalCorrelation: CorrelationMatrix;
   globalDiversity: number;
+  globalEffectiveDiversity: number;
   dangerousZoneCount: number;
+  falseConsensusCount: number;
   timestamp: number;
 }
 
@@ -160,10 +176,10 @@ const cardVariants = {
   visible: (i: number) => ({
     opacity: 1,
     y: 0,
-    transition: { delay: i * 0.05, duration: 0.3, ease: "easeOut" },
+    transition: { delay: i * 0.05, duration: 0.3, ease: "easeOut" as const },
   }),
   exit: { opacity: 0, y: -8, transition: { duration: 0.15 } },
-};
+} as const;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // SKELETON
@@ -172,8 +188,8 @@ const cardVariants = {
 export function EpistemicSkeleton() {
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {Array.from({ length: 4 }).map((_, i) => (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        {Array.from({ length: 5 }).map((_, i) => (
           <Card key={i}>
             <CardHeader className="pb-2">
               <Skeleton className="h-4 w-28" />
@@ -302,14 +318,16 @@ function CorrelationHeatmap({ matrix }: { matrix: CorrelationMatrix }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 function ConfidenceBreakdown({ assessment }: { assessment: EpistemicAssessment }) {
-  const { baseConfidence, diversityScore, correctedConfidence, divergence } = assessment;
-  const divergencePenalty = 1 / (1 + divergence);
-  const effectiveDiversity = 1 - assessment.correlationMatrix.averageCorrelation;
+  const { baseConfidence, diversityScore, effectiveDiversity, correctedConfidence, divergence, correlationMatrix } = assessment;
+  const avgCorr = correlationMatrix.averageCorrelation;
+  const maxCorr = correlationMatrix.maxCorrelation ?? 0;
+  const diversityGap = diversityScore - (effectiveDiversity ?? diversityScore);
+  const isSignificantGap = diversityGap > 0.15;
 
   return (
     <div className="space-y-2 p-3 bg-muted/40 rounded-lg border">
       <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-        Confidence Formula
+        Confidence Formula (v2)
       </p>
 
       {/* Step 1: Base confidence */}
@@ -318,26 +336,42 @@ function ConfidenceBreakdown({ assessment }: { assessment: EpistemicAssessment }
         <span className="font-mono font-semibold">{baseConfidence.toFixed(3)}</span>
       </div>
       <div className="text-[10px] text-muted-foreground pl-2">
-        divergence = {divergence.toFixed(3)}
+        divergence = {divergence.divergence.toFixed(3)}
       </div>
 
-      {/* Step 2: Diversity */}
+      {/* Step 2: Diversity — v2 formula */}
       <div className="flex items-center justify-between text-xs mt-2">
-        <span className="text-muted-foreground">effectiveDiversity = 1 - avgCorr</span>
-        <span className={cn("font-mono font-semibold", confidenceTextColor(diversityScore))}>
-          {diversityScore.toFixed(3)}
+        <span className="text-muted-foreground">effectiveDiversity = (1 − avgCorr) × (1 − maxCorr)</span>
+        <span className={cn("font-mono font-semibold", confidenceTextColor(effectiveDiversity ?? diversityScore))}>
+          {(effectiveDiversity ?? diversityScore).toFixed(3)}
         </span>
       </div>
       <div className="text-[10px] text-muted-foreground pl-2">
-        avgCorrelation = {assessment.correlationMatrix.averageCorrelation.toFixed(3)}
+        avgCorrelation = {avgCorr.toFixed(3)} &nbsp;·&nbsp; maxCorrelation = {maxCorr.toFixed(3)}
       </div>
+
+      {/* Diversity gap indicator */}
+      {effectiveDiversity !== undefined && effectiveDiversity !== diversityScore && (
+        <div className={cn(
+          "flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium mt-1",
+          isSignificantGap
+            ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-200/50 dark:border-amber-800/50"
+            : "bg-muted text-muted-foreground"
+        )}>
+          {isSignificantGap && <AlertTriangle className="h-2.5 w-2.5" />}
+          <span>
+            diversity gap: {diversityScore.toFixed(3)} → {effectiveDiversity.toFixed(3)}
+            &nbsp;(Δ = {diversityGap.toFixed(3)})
+          </span>
+        </div>
+      )}
 
       {/* Divider */}
       <div className="border-t my-1" />
 
       {/* Final */}
       <div className="flex items-center justify-between text-xs font-semibold">
-        <span>finalConfidence = baseConfidence × diversity</span>
+        <span>correctedConfidence = baseConfidence × effectiveDiversity</span>
         <span className={cn("font-mono text-sm", confidenceTextColor(correctedConfidence))}>
           {correctedConfidence.toFixed(3)}
         </span>
@@ -361,13 +395,15 @@ function ConfidenceBreakdown({ assessment }: { assessment: EpistemicAssessment }
 
 function AssessmentCard({ assessment }: { assessment: EpistemicAssessment }) {
   const [expanded, setExpanded] = useState(false);
-  const { truth, dangerousZone, divergence, models } = assessment;
+  const { truth, dangerousZone, divergence, models, effectiveDiversity, diversityScore } = assessment;
+  const hasFalseConsensus = dangerousZone.falseConsensus === true;
 
   return (
     <motion.div variants={cardVariants} initial="hidden" animate="visible" exit="exit" layout>
       <Card className={cn(
         "overflow-hidden border",
-        dangerousZone.isDangerous && "border-rose-300 dark:border-rose-700"
+        dangerousZone.isDangerous && "border-rose-300 dark:border-rose-700",
+        hasFalseConsensus && "ring-2 ring-rose-400/50 dark:ring-rose-600/50"
       )}>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
@@ -375,6 +411,18 @@ function AssessmentCard({ assessment }: { assessment: EpistemicAssessment }) {
               {assessment.decision.replace(/_/g, " ")}
             </CardTitle>
             <div className="flex items-center gap-1.5">
+              {/* FALSE CONSENSUS pulsing badge */}
+              {hasFalseConsensus && (
+                <motion.div
+                  animate={{ opacity: [1, 0.5, 1], scale: [1, 1.05, 1] }}
+                  transition={{ repeat: Infinity, duration: 1.8, ease: "easeInOut" }}
+                >
+                  <Badge className="text-[10px] bg-rose-600 text-white border-rose-700 dark:bg-rose-700 dark:text-white dark:border-rose-800 px-2 py-0.5">
+                    <TriangleAlert className="h-2.5 w-2.5 mr-0.5" />
+                    FALSE CONSENSUS
+                  </Badge>
+                </motion.div>
+              )}
               <Badge variant="outline" className={cn("text-[10px]", TRUTH_COLORS[truth.level])}>
                 TRUTH: {truth.level.toUpperCase()}
               </Badge>
@@ -413,16 +461,22 @@ function AssessmentCard({ assessment }: { assessment: EpistemicAssessment }) {
             </div>
           </div>
 
-          {/* Metrics row */}
-          <div className="grid grid-cols-3 gap-3 text-center">
+          {/* Metrics row — now 4 columns with effectiveDiversity */}
+          <div className="grid grid-cols-4 gap-3 text-center">
             <div>
               <p className="text-[10px] text-muted-foreground">Divergence</p>
               <p className="text-sm font-semibold font-mono">{divergence.divergence.toFixed(3)}</p>
             </div>
             <div>
               <p className="text-[10px] text-muted-foreground">Diversity</p>
-              <p className={cn("text-sm font-semibold font-mono", confidenceTextColor(assessment.diversityScore))}>
-                {assessment.diversityScore.toFixed(3)}
+              <p className={cn("text-sm font-semibold font-mono", confidenceTextColor(diversityScore))}>
+                {diversityScore.toFixed(3)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] text-muted-foreground">Eff. Diversity</p>
+              <p className={cn("text-sm font-semibold font-mono", confidenceTextColor(effectiveDiversity ?? diversityScore))}>
+                {(effectiveDiversity ?? diversityScore).toFixed(3)}
               </p>
             </div>
             <div>
@@ -430,6 +484,23 @@ function AssessmentCard({ assessment }: { assessment: EpistemicAssessment }) {
               <p className="text-sm font-semibold">{models.length}</p>
             </div>
           </div>
+
+          {/* False consensus callout */}
+          {hasFalseConsensus && (
+            <motion.div
+              animate={{ opacity: [0.85, 1, 0.85] }}
+              transition={{ repeat: Infinity, duration: 2.5, ease: "easeInOut" }}
+              className="p-2 bg-rose-500/8 rounded border border-rose-300/60 dark:border-rose-700/60"
+            >
+              <p className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold uppercase tracking-wider">
+                <TriangleAlert className="h-2.5 w-2.5 inline mr-1" />
+                False Consensus Detected
+              </p>
+              <p className="text-[10px] text-rose-600/80 dark:text-rose-400/80 mt-0.5">
+                High agreement among correlated models — diversity may beillusory
+              </p>
+            </motion.div>
+          )}
 
           {/* Dangerous zone conditions */}
           {dangerousZone.isDangerous && dangerousZone.conditions.length > 0 && (
@@ -512,6 +583,94 @@ function AssessmentCard({ assessment }: { assessment: EpistemicAssessment }) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// WORST PAIR ALERT
+// ═══════════════════════════════════════════════════════════════════════════════
+
+function WorstPairAlert({ worstPair }: { worstPair: WorstPair }) {
+  const isHighCorr = worstPair.absCorrelation > 0.5;
+  const displayA = MODEL_DISPLAY[worstPair.modelA];
+  const displayB = MODEL_DISPLAY[worstPair.modelB];
+
+  return (
+    <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={5}>
+      <Card className={cn(
+        "overflow-hidden border",
+        isHighCorr
+          ? "border-rose-300 dark:border-rose-700 bg-rose-500/[0.03]"
+          : "border-amber-300 dark:border-amber-700 bg-amber-500/[0.03]"
+      )}>
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <motion.div
+                animate={isHighCorr ? { rotate: [0, 3, -3, 0] } : {}}
+                transition={isHighCorr ? { repeat: Infinity, duration: 2, ease: "easeInOut" } : {}}
+              >
+                <AlertTriangle className={cn(
+                  "h-4 w-4",
+                  isHighCorr ? "text-rose-500" : "text-amber-500"
+                )} />
+              </motion.div>
+              <CardTitle className="text-sm font-semibold">
+                I36 — Worst Pair (Max Correlation)
+              </CardTitle>
+            </div>
+            <Badge variant="outline" className={cn(
+              "text-[10px] font-mono",
+              isHighCorr
+                ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800"
+                : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800"
+            )}>
+              |corr| = {worstPair.absCorrelation.toFixed(3)}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-center justify-center gap-3">
+            {/* Model A */}
+            <div className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-muted/60 border">
+              {displayA?.icon ?? <Brain className="h-3.5 w-3.5" />}
+              <span className={cn("text-xs font-medium", displayA?.color)}>
+                {displayA?.label ?? worstPair.modelA}
+              </span>
+            </div>
+
+            {/* Connector */}
+            <div className="flex flex-col items-center gap-0.5">
+              <span className={cn(
+                "text-lg font-bold font-mono",
+                isHighCorr
+                  ? "text-rose-600 dark:text-rose-400"
+                  : "text-amber-600 dark:text-amber-400"
+              )}>
+                {worstPair.correlation > 0 ? "+" : ""}
+                {worstPair.correlation.toFixed(3)}
+              </span>
+              <span className="text-[9px] text-muted-foreground">corr</span>
+            </div>
+
+            {/* Model B */}
+            <div className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-muted/60 border">
+              {displayB?.icon ?? <Brain className="h-3.5 w-3.5" />}
+              <span className={cn("text-xs font-medium", displayB?.color)}>
+                {displayB?.label ?? worstPair.modelB}
+              </span>
+            </div>
+          </div>
+
+          {isHighCorr && (
+            <p className="text-[10px] text-rose-600 dark:text-rose-400 text-center mt-2">
+              <AlertTriangle className="h-2.5 w-2.5 inline mr-0.5" />
+              Strong correlation — these models may share blind spots, reducing effective diversity
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    </motion.div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -522,7 +681,9 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
     assessments,
     globalCorrelation,
     globalDiversity,
+    globalEffectiveDiversity,
     dangerousZoneCount,
+    falseConsensusCount,
   } = state;
 
   // Latest assessment
@@ -535,6 +696,15 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
   const avgDivergence = assessments.length > 0
     ? assessments.reduce((s, a) => s + a.divergence.divergence, 0) / assessments.length
     : 0;
+
+  // Effective diversity from global correlation (v2 formula)
+  const globalEffectiveDiv = globalEffectiveDiversity ?? globalDiversity;
+  const globalMaxCorr = globalCorrelation.maxCorrelation ?? 0;
+  const diversityGap = globalDiversity - globalEffectiveDiv;
+  const isSignificantGlobalGap = diversityGap > 0.15;
+
+  // Worst pair
+  const worstPair = globalCorrelation.worstPair;
 
   return (
     <div className="space-y-6">
@@ -550,13 +720,33 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
       </div>
 
       {/* ─── GLOBAL SCORE CARDS ─── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Diversity Score */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        {/* Effective Diversity Score (v2 primary) */}
         <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={0}>
           <Card>
             <CardHeader className="pb-2">
               <CardDescription className="text-[10px] uppercase tracking-wider">
-                I36 — Global Diversity
+                I36 — Effective Diversity
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <p className={cn("text-2xl font-bold", confidenceTextColor(globalEffectiveDiv))}>
+                {(globalEffectiveDiv * 100).toFixed(1)}%
+              </p>
+              <p className="text-[10px] text-muted-foreground mt-1">
+                (1 − avgCorr) × (1 − maxCorr) = {globalEffectiveDiv.toFixed(3)}
+              </p>
+              <Progress value={globalEffectiveDiv * 100} className="h-1.5 mt-2" />
+            </CardContent>
+          </Card>
+        </motion.div>
+
+        {/* Legacy Diversity Score */}
+        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={1}>
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                I36 — Legacy Diversity
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -567,12 +757,18 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
                 1 − avgCorr = {globalDiversity.toFixed(3)}
               </p>
               <Progress value={globalDiversity * 100} className="h-1.5 mt-2" />
+              {isSignificantGlobalGap && (
+                <div className="flex items-center gap-1 mt-1.5 text-[9px] text-amber-600 dark:text-amber-400">
+                  <AlertTriangle className="h-2.5 w-2.5" />
+                  <span>Δ {diversityGap.toFixed(3)} from effective</span>
+                </div>
+              )}
             </CardContent>
           </Card>
         </motion.div>
 
         {/* Avg Correlation */}
-        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={1}>
+        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={2}>
           <Card>
             <CardHeader className="pb-2">
               <CardDescription className="text-[10px] uppercase tracking-wider">
@@ -584,7 +780,7 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
                 {globalCorrelation.averageCorrelation.toFixed(3)}
               </p>
               <p className="text-[10px] text-muted-foreground mt-1">
-                {modelIds.length} models · Pearson pairwise
+                {modelIds.length} models · maxCorr: {globalMaxCorr.toFixed(3)}
               </p>
               <div className="flex gap-0.5 mt-2">
                 {globalCorrelation.modelIds.map((_, i) =>
@@ -605,7 +801,7 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
         </motion.div>
 
         {/* Corrected Confidence */}
-        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={2}>
+        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={3}>
           <Card>
             <CardHeader className="pb-2">
               <CardDescription className="text-[10px] uppercase tracking-wider">
@@ -617,40 +813,51 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
                 {(avgConfidence * 100).toFixed(1)}%
               </p>
               <p className="text-[10px] text-muted-foreground mt-1">
-                baseConf × diversity across {assessments.length} assessments
+                baseConf × effDiversity across {assessments.length} assessments
               </p>
               <Progress value={avgConfidence * 100} className="h-1.5 mt-2" />
             </CardContent>
           </Card>
         </motion.div>
 
-        {/* Dangerous Zone */}
-        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={3}>
+        {/* Dangerous Zones + False Consensus */}
+        <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={4}>
           <Card className={cn(
-            dangerousZoneCount > 0 && "border-rose-300 dark:border-rose-700"
+            (dangerousZoneCount > 0 || falseConsensusCount > 0) && "border-rose-300 dark:border-rose-700"
           )}>
             <CardHeader className="pb-2">
               <CardDescription className="text-[10px] uppercase tracking-wider flex items-center gap-1">
                 <ShieldAlert className="h-3 w-3" />
-                Dangerous Zones
+                Dangers
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <p className={cn(
-                "text-2xl font-bold",
-                dangerousZoneCount > 0
-                  ? "text-rose-600 dark:text-rose-400"
-                  : "text-emerald-600 dark:text-emerald-400"
-              )}>
-                {dangerousZoneCount}
-              </p>
-              <p className="text-[10px] text-muted-foreground mt-1">
-                {dangerousZoneCount === 0
-                  ? "All decisions in safe zone"
-                  : `${dangerousZoneCount} decision(s) in dangerous zone`
-                }
-              </p>
-              {dangerousZoneCount > 0 && (
+              <div className="flex items-center gap-3">
+                <div>
+                  <p className={cn(
+                    "text-2xl font-bold",
+                    dangerousZoneCount > 0
+                      ? "text-rose-600 dark:text-rose-400"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  )}>
+                    {dangerousZoneCount}
+                  </p>
+                  <p className="text-[9px] text-muted-foreground">dangerous zones</p>
+                </div>
+                <div className="w-px h-8 bg-border" />
+                <div>
+                  <p className={cn(
+                    "text-2xl font-bold",
+                    falseConsensusCount > 0
+                      ? "text-rose-600 dark:text-rose-400"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  )}>
+                    {falseConsensusCount}
+                  </p>
+                  <p className="text-[9px] text-muted-foreground">false consensus</p>
+                </div>
+              </div>
+              {(dangerousZoneCount > 0 || falseConsensusCount > 0) && (
                 <motion.div
                   animate={{ opacity: [1, 0.4, 1] }}
                   transition={{ repeat: Infinity, duration: 2 }}
@@ -663,7 +870,7 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
       </div>
 
       {/* ─── CORRELATION HEATMAP ─── */}
-      <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={4}>
+      <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={5}>
         <Card>
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
@@ -673,16 +880,27 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
                   I36 — Correlation Matrix (Error Histories)
                 </CardTitle>
               </div>
-              <Badge variant="outline" className={cn("text-[10px]", RISK_COLORS[
-                globalCorrelation.averageCorrelation < 0.3 ? "safe"
-                : globalCorrelation.averageCorrelation < 0.5 ? "elevated"
-                : "high"
-              ])}>
-                avg: {globalCorrelation.averageCorrelation.toFixed(3)}
-              </Badge>
+              <div className="flex items-center gap-1.5">
+                <Badge variant="outline" className={cn("text-[10px]", RISK_COLORS[
+                  globalCorrelation.averageCorrelation < 0.3 ? "safe"
+                  : globalCorrelation.averageCorrelation < 0.5 ? "elevated"
+                  : "high"
+                ])}>
+                  avg: {globalCorrelation.averageCorrelation.toFixed(3)}
+                </Badge>
+                {globalMaxCorr > 0 && (
+                  <Badge variant="outline" className={cn("text-[10px]", RISK_COLORS[
+                    globalMaxCorr < 0.3 ? "safe"
+                    : globalMaxCorr < 0.5 ? "elevated"
+                    : "high"
+                  ])}>
+                    max: {globalMaxCorr.toFixed(3)}
+                  </Badge>
+                )}
+              </div>
             </div>
             <p className="text-[10px] text-muted-foreground">
-              Pearson correlation of error histories between models. Low |corr| = independent = good.
+              Pearson correlation of error histories between models. Low |corr| = independent = good. Max correlation penalizes effective diversity via v2 formula.
             </p>
           </CardHeader>
           <CardContent>
@@ -691,12 +909,23 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
         </Card>
       </motion.div>
 
+      {/* ─── WORST PAIR ALERT ─── */}
+      {worstPair && (
+        <WorstPairAlert worstPair={worstPair} />
+      )}
+
       {/* ─── ASSESSMENT CARDS ─── */}
       <div>
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <Eye className="h-4 w-4 text-sky-500" />
             <h4 className="text-sm font-semibold">Decision Assessments</h4>
+            {falseConsensusCount > 0 && (
+              <Badge className="text-[10px] bg-rose-600 text-white border-rose-700 dark:bg-rose-700 dark:text-white dark:border-rose-800 px-1.5 py-0">
+                <TriangleAlert className="h-2.5 w-2.5 mr-0.5" />
+                {falseConsensusCount} false consensus
+              </Badge>
+            )}
           </div>
           <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
             <span>avg divergence: {avgDivergence.toFixed(3)}</span>
@@ -721,7 +950,7 @@ export function EpistemicTab({ state }: { state: EpistemicState }) {
       </div>
 
       {/* ─── MODEL REGISTRY ─── */}
-      <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={5}>
+      <motion.div variants={cardVariants} initial="hidden" animate="visible" custom={6}>
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-semibold">Epistemic Model Registry</CardTitle>

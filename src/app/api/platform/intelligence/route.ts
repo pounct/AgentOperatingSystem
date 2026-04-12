@@ -100,6 +100,7 @@ function getSectionData(
   | StructuralIssue[]
   | TopologyChange[]
   | AdaptiveEvaluationResult
+  | EpistemicState
   | Record<string, unknown> {
   const engine = ensureEngine();
 

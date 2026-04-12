@@ -344,16 +344,34 @@ export interface ModelCorrelation {
   sampleCount: number;
 }
 
+/** I36: Worst pair — the two models with highest |correlation| */
+export interface WorstPair {
+  /** First model ID */
+  modelA: string;
+  /** Second model ID */
+  modelB: string;
+  /** Absolute correlation value (0-1) */
+  absCorrelation: number;
+  /** Raw signed correlation (-1 to 1) */
+  correlation: number;
+}
+
 /** I36: Full correlation matrix for all models */
 export interface CorrelationMatrix {
   /** All model IDs in the matrix */
   modelIds: string[];
   /** Pairwise correlations (triangular: [i][j] where i < j) */
   correlations: number[][];
-  /** Average pairwise correlation (0 = perfectly independent, 1 = perfectly correlated) */
+  /** Average pairwise |correlation| (0 = perfectly independent, 1 = perfectly correlated) */
   averageCorrelation: number;
-  /** I36 diversity score: 1 - averageCorrelation */
+  /** Maximum |correlation| across all pairs — I36 renforcement */
+  maxCorrelation: number;
+  /** Worst pair: the two models with highest |correlation| */
+  worstPair: WorstPair;
+  /** I36 legacy diversity score: 1 - averageCorrelation */
   diversityScore: number;
+  /** I36 reinforced effective diversity: (1 - avgCorr) × (1 - maxCorr) */
+  effectiveDiversity: number;
   /** Timestamp */
   timestamp: number;
 }
@@ -368,14 +386,16 @@ export interface EpistemicAssessment {
   correlationMatrix: CorrelationMatrix;
   /** I35 raw base confidence */
   baseConfidence: number;
-  /** I36 diversity score */
+  /** I36 legacy diversity score: 1 - avgCorr */
   diversityScore: number;
-  /** I35+I36 corrected confidence = baseConfidence × diversityScore */
+  /** I36 reinforced effective diversity: (1 - avgCorr) × (1 - maxCorr) */
+  effectiveDiversity: number;
+  /** I35+I36 corrected confidence = baseConfidence × effectiveDiversity */
   correctedConfidence: number;
   /** Probabilistic truth representation: mean ± uncertainty */
   truth: {
     mean: number;
-    uncertainty: number;   // std dev of predictions × (1 - diversityScore)
+    uncertainty: number;   // std dev of predictions × (1 - effectiveDiversity)
     label: string;         // e.g. "0.72 ± 0.18, confidence: LOW"
     level: "high" | "medium" | "low" | "critical";
   };
@@ -387,6 +407,8 @@ export interface EpistemicAssessment {
     conditions: string[];
     /** Risk level */
     riskLevel: "safe" | "elevated" | "high" | "critical";
+    /** I36 reinforced: explicit false consensus flag */
+    falseConsensus: boolean;
   };
   /** Individual model breakdown */
   models: ModelPrediction[];
@@ -404,10 +426,14 @@ export interface EpistemicState {
   assessments: EpistemicAssessment[];
   /** Global correlation matrix */
   globalCorrelation: CorrelationMatrix;
-  /** Global diversity score */
+  /** Global diversity score (legacy: 1 - avgCorr) */
   globalDiversity: number;
+  /** Global effective diversity (reinforced: (1-avgCorr)×(1-maxCorr)) */
+  globalEffectiveDiversity: number;
   /** Count of decisions currently in dangerous zone */
   dangerousZoneCount: number;
+  /** Count of decisions flagged as false consensus */
+  falseConsensusCount: number;
   /** Timestamp */
   timestamp: number;
 }
@@ -1770,17 +1796,18 @@ export class FailureIntelligenceEngine {
     // ── Step 3: I36 — Compute correlation matrix ──────────────
     const correlationMatrix = this.computeCorrelationMatrix(predictions);
     const diversityScore = correlationMatrix.diversityScore;
+    const effectiveDiversity = correlationMatrix.effectiveDiversity;
 
-    // ── Step 4: I35+I36 — Corrected confidence ────────────────
-    const correctedConfidence = baseConfidence * diversityScore;
+    // ── Step 4: I35+I36 — Corrected confidence (v2: uses effectiveDiversity) ─
+    const correctedConfidence = baseConfidence * effectiveDiversity;
 
     // ── Step 5: Probabilistic truth ───────────────────────────
-    const uncertainty = divergence * (1 - diversityScore + 0.15);
+    const uncertainty = divergence * (1 - effectiveDiversity + 0.15);
     const truthLevel = this.classifyTruthLevel(correctedConfidence);
     const truthLabel = `${mean.toFixed(2)} ± ${uncertainty.toFixed(2)}, confidence: ${truthLevel.toUpperCase()}`;
 
     // ── Step 6: Dangerous zone detection ──────────────────────
-    const dangerousZone = this.detectDangerousZone(decision, predictions, divergence, baseConfidence, diversityScore, correctedConfidence, eff, patConf);
+    const dangerousZone = this.detectDangerousZone(decision, predictions, divergence, baseConfidence, diversityScore, effectiveDiversity, correctedConfidence, eff, patConf, correlationMatrix);
 
     const assessment: EpistemicAssessment = {
       decision,
@@ -1788,6 +1815,7 @@ export class FailureIntelligenceEngine {
       correlationMatrix,
       baseConfidence,
       diversityScore,
+      effectiveDiversity,
       correctedConfidence,
       truth: {
         mean,
@@ -1812,6 +1840,12 @@ export class FailureIntelligenceEngine {
       });
     }
 
+    if (dangerousZone.falseConsensus) {
+      runtimeLog("warn", `I36 FALSE CONSENSUS for "${decision}": low divergence (${divergence.toFixed(3)}) + low diversity (${diversityScore.toFixed(3)}) → confidence may be illusory`, {
+        component: "EpistemicEngine",
+      });
+    }
+
     return assessment;
   }
 
@@ -1823,6 +1857,9 @@ export class FailureIntelligenceEngine {
     const dangerousZoneCount = this.epistemicAssessments.filter(
       (a) => a.dangerousZone.isDangerous
     ).length;
+    const falseConsensusCount = this.epistemicAssessments.filter(
+      (a) => a.dangerousZone.falseConsensus
+    ).length;
 
     return {
       modelIds: this.epistemicModels.map((m) => m.id),
@@ -1830,7 +1867,9 @@ export class FailureIntelligenceEngine {
       assessments: [...this.epistemicAssessments].reverse().slice(0, 20),
       globalCorrelation,
       globalDiversity: globalCorrelation.diversityScore,
+      globalEffectiveDiversity: globalCorrelation.effectiveDiversity,
       dangerousZoneCount,
+      falseConsensusCount,
       timestamp: Date.now(),
     };
   }
@@ -1863,11 +1902,39 @@ export class FailureIntelligenceEngine {
 
     const avgCorr = pairCount > 0 ? totalCorr / pairCount : 0;
 
+    // I36 renforcement: find worst pair (max |correlation|)
+    let maxAbsCorr = 0;
+    let worstI = 0;
+    let worstJ = 1;
+    let worstCorr = 0;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const absCorr = Math.abs(correlations[i][j]);
+        if (absCorr > maxAbsCorr) {
+          maxAbsCorr = absCorr;
+          worstI = i;
+          worstJ = j;
+          worstCorr = correlations[i][j];
+        }
+      }
+    }
+
+    const diversityScore = Math.max(0, 1 - avgCorr);
+    const effectiveDiversity = Math.max(0, (1 - avgCorr) * (1 - maxAbsCorr));
+
     return {
       modelIds,
       correlations,
       averageCorrelation: avgCorr,
-      diversityScore: Math.max(0, 1 - avgCorr),
+      maxCorrelation: maxAbsCorr,
+      worstPair: {
+        modelA: modelIds[worstI],
+        modelB: modelIds[worstJ],
+        absCorrelation: maxAbsCorr,
+        correlation: worstCorr,
+      },
+      diversityScore,
+      effectiveDiversity,
       timestamp: Date.now(),
     };
   }
@@ -1898,11 +1965,39 @@ export class FailureIntelligenceEngine {
 
     const avgCorr = pairCount > 0 ? totalCorr / pairCount : 0;
 
+    // I36 renforcement: find worst pair
+    let maxAbsCorr = 0;
+    let worstI = 0;
+    let worstJ = 1;
+    let worstCorr = 0;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const absCorr = Math.abs(correlations[i][j]);
+        if (absCorr > maxAbsCorr) {
+          maxAbsCorr = absCorr;
+          worstI = i;
+          worstJ = j;
+          worstCorr = correlations[i][j];
+        }
+      }
+    }
+
+    const diversityScore = Math.max(0, 1 - avgCorr);
+    const effectiveDiversity = Math.max(0, (1 - avgCorr) * (1 - maxAbsCorr));
+
     return {
       modelIds,
       correlations,
       averageCorrelation: avgCorr,
-      diversityScore: Math.max(0, 1 - avgCorr),
+      maxCorrelation: maxAbsCorr,
+      worstPair: {
+        modelA: modelIds[worstI],
+        modelB: modelIds[worstJ],
+        absCorrelation: maxAbsCorr,
+        correlation: worstCorr,
+      },
+      diversityScore,
+      effectiveDiversity,
       timestamp: Date.now(),
     };
   }
@@ -2040,6 +2135,8 @@ export class FailureIntelligenceEngine {
    * - I33 strong causality (high pattern confidence) + I35 low confidence + I36 low diversity
    * - Models agree (low divergence) but are highly correlated (high avg correlation)
    * - Corrected confidence is critically low
+   *
+   * I36 reinforced: explicit false_consensus flag when divergence < 0.1 AND diversity < 0.3
    */
   private detectDangerousZone(
     decision: string,
@@ -2047,12 +2144,25 @@ export class FailureIntelligenceEngine {
     divergence: number,
     baseConfidence: number,
     diversityScore: number,
+    effectiveDiversity: number,
     correctedConfidence: number,
     eff: number,
-    patConf: number
+    patConf: number,
+    correlationMatrix: CorrelationMatrix
   ): EpistemicAssessment["dangerousZone"] {
     const conditions: string[] = [];
     let riskScore = 0;
+
+    // ── I36 reinforced: explicit false consensus ─────────────
+    // divergence < 0.1 AND diversity < 0.3 → "they agree, but for the wrong reasons"
+    const falseConsensus = divergence < 0.1 && diversityScore < 0.3;
+    if (falseConsensus) {
+      conditions.push(`FALSE CONSENSUS: divergence=${divergence.toFixed(3)} < 0.1 AND diversity=${diversityScore.toFixed(3)} < 0.3 — models agree but are correlated`);
+      riskScore += 5;
+
+      // Also flag the worst pair for context
+      conditions.push(`Worst pair: ${correlationMatrix.worstPair.modelA} ↔ ${correlationMatrix.worstPair.modelB} (corr: ${correlationMatrix.worstPair.absCorrelation.toFixed(3)})`);
+    }
 
     // Condition 1: High pattern confidence + low corrected confidence
     if (patConf > 0.6 && correctedConfidence < 0.4) {
@@ -2060,9 +2170,9 @@ export class FailureIntelligenceEngine {
       riskScore += 3;
     }
 
-    // Condition 2: Low divergence but high correlation → false consensus
-    if (divergence < 0.15 && diversityScore < 0.5) {
-      conditions.push("Low divergence + high correlation → false consensus");
+    // Condition 2: Low divergence but high correlation (softer threshold than falseConsensus)
+    if (!falseConsensus && divergence < 0.15 && diversityScore < 0.5) {
+      conditions.push("Low divergence + high correlation → consensus risk");
       riskScore += 4;
     }
 
@@ -2085,13 +2195,20 @@ export class FailureIntelligenceEngine {
       riskScore += 5;
     }
 
+    // Condition 6: maxCorrelation penalty makes effectiveDiversity significantly lower than diversityScore
+    const diversityGap = diversityScore - effectiveDiversity;
+    if (diversityGap > 0.15) {
+      conditions.push(`Diversity gap: ${(diversityScore * 100).toFixed(0)}% → ${(effectiveDiversity * 100).toFixed(0)}% (maxCorr=${correlationMatrix.maxCorrelation.toFixed(3)})`);
+      riskScore += 2;
+    }
+
     const isDangerous = conditions.length > 0;
     const riskLevel = riskScore >= 8 ? "critical"
       : riskScore >= 5 ? "high"
       : riskScore >= 3 ? "elevated"
       : "safe";
 
-    return { isDangerous, conditions, riskLevel };
+    return { isDangerous, conditions, riskLevel, falseConsensus };
   }
 
   // ══════════════════════════════════════════════════════════
