@@ -16,6 +16,7 @@ import type {
   StructuralIssue,
   TopologyChange,
   AdaptiveEvaluationResult,
+  EpistemicState,
 } from "@/lib/execution/failureIntelligence";
 
 // ── Types ────────────────────────────────────────────────────
@@ -29,6 +30,7 @@ type IntelligenceSection =
   | "structural"
   | "topology"
   | "evaluate"
+  | "epistemic"
   | "all";
 
 interface QueryFilter {
@@ -118,6 +120,9 @@ function getSectionData(
       return engine.proposeTopologyChanges();
     case "evaluate":
       return engine.evaluate();
+    case "epistemic": {
+      return engine.getEpistemicState();
+    }
     case "all": {
       return {
         stats: engine.getStats(),
@@ -127,6 +132,7 @@ function getSectionData(
         patterns: engine.getActivePatterns(),
         structural: engine.detectStructuralIssues(),
         topology: engine.proposeTopologyChanges(),
+        epistemic: engine.getEpistemicState(),
       };
     }
   }
@@ -141,7 +147,7 @@ export async function GET(request: NextRequest) {
 
     const validSections = new Set<string>([
       "stats", "failures", "strategies", "decisions",
-      "patterns", "structural", "topology", "evaluate", "all",
+      "patterns", "structural", "topology", "evaluate", "epistemic", "all",
     ]);
 
     if (!validSections.has(section)) {

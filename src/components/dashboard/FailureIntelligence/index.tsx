@@ -56,6 +56,12 @@ import {
   Workflow,
   ShieldOff,
   Lock,
+  Fingerprint,
+  ShieldAlert,
+  Unplug,
+  Network,
+  GitCompare,
+  TriangleAlert,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -163,6 +169,74 @@ interface FailureRecord {
   latencyMs: number;
 }
 
+// ═══════════════════════════════════════════════════════════════════
+// I35+I36 EPISTEMIC TYPES
+// ═══════════════════════════════════════════════════════════════════
+
+type ModelNature = "causal_graph" | "heuristic" | "statistical" | "pessimistic" | "inertial";
+
+interface ModelPrediction {
+  modelId: string;
+  nature: ModelNature;
+  decision: string;
+  predictedOutcome: number;
+  predictedLatencyMs: number;
+  selfConfidence: number;
+  errorHistory: number[];
+  timestamp: number;
+}
+
+interface DivergenceAnalysis {
+  decision: string;
+  predictions: ModelPrediction[];
+  divergence: number;
+  mean: number;
+  min: number;
+  max: number;
+  baseConfidence: number;
+  timestamp: number;
+}
+
+interface CorrelationMatrix {
+  modelIds: string[];
+  correlations: number[][];
+  averageCorrelation: number;
+  diversityScore: number;
+  timestamp: number;
+}
+
+interface EpistemicAssessment {
+  decision: string;
+  divergence: DivergenceAnalysis;
+  correlationMatrix: CorrelationMatrix;
+  baseConfidence: number;
+  diversityScore: number;
+  correctedConfidence: number;
+  truth: {
+    mean: number;
+    uncertainty: number;
+    label: string;
+    level: "high" | "medium" | "low" | "critical";
+  };
+  dangerousZone: {
+    isDangerous: boolean;
+    conditions: string[];
+    riskLevel: "safe" | "elevated" | "high" | "critical";
+  };
+  models: ModelPrediction[];
+  timestamp: number;
+}
+
+interface EpistemicState {
+  modelIds: string[];
+  modelNatures: Record<string, ModelNature>;
+  assessments: EpistemicAssessment[];
+  globalCorrelation: CorrelationMatrix;
+  globalDiversity: number;
+  dangerousZoneCount: number;
+  timestamp: number;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -245,6 +319,61 @@ const STRUCTURAL_SEVERITY_COLORS: Record<string, string> = {
   high: "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800",
   medium: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800",
   low: "bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800",
+};
+
+const MODEL_DISPLAY: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
+  causal_graph: { label: "Causal", icon: <GitBranch className="h-3.5 w-3.5" />, color: "text-violet-500" },
+  heuristic: { label: "Heuristic", icon: <Zap className="h-3.5 w-3.5" />, color: "text-amber-500" },
+  statistical: { label: "Stats", icon: <Activity className="h-3.5 w-3.5" />, color: "text-sky-500" },
+  pessimistic: { label: "Pessimist", icon: <ShieldOff className="h-3.5 w-3.5" />, color: "text-rose-500" },
+  inertial: { label: "Inertial", icon: <Minus className="h-3.5 w-3.5" />, color: "text-slate-400" },
+};
+
+const RISK_COLORS: Record<string, string> = {
+  safe: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800",
+  elevated: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800",
+  high: "bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-800",
+  critical: "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800",
+};
+
+const TRUTH_COLORS: Record<string, string> = {
+  high: "text-emerald-600 dark:text-emerald-400",
+  medium: "text-amber-600 dark:text-amber-400",
+  low: "text-orange-600 dark:text-orange-400",
+  critical: "text-rose-600 dark:text-rose-400",
+};
+
+function correlationHeatColor(corr: number): string {
+  const abs = Math.abs(corr);
+  if (abs < 0.2) return "bg-emerald-500/30 text-emerald-700 dark:text-emerald-300";
+  if (abs < 0.5) return "bg-amber-500/30 text-amber-700 dark:text-amber-300";
+  return "bg-rose-500/30 text-rose-700 dark:text-rose-300";
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// EPISTEMIC CONSTANTS
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const MODEL_DISPLAY: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
+  causal_graph: { label: "Causal", icon: <GitBranch className="h-3.5 w-3.5" />, color: "text-violet-500" },
+  heuristic: { label: "Heuristic", icon: <Zap className="h-3.5 w-3.5" />, color: "text-amber-500" },
+  statistical: { label: "Stats", icon: <Activity className="h-3.5 w-3.5" />, color: "text-sky-500" },
+  pessimistic: { label: "Pessimist", icon: <ShieldOff className="h-3.5 w-3.5" />, color: "text-rose-500" },
+  inertial: { label: "Inertial", icon: <Minus className="h-3.5 w-3.5" />, color: "text-slate-400" },
+};
+
+const RISK_COLORS: Record<string, string> = {
+  safe: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800",
+  elevated: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800",
+  high: "bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-800",
+  critical: "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800",
+};
+
+const TRUTH_COLORS: Record<string, string> = {
+  high: "text-emerald-600 dark:text-emerald-400",
+  medium: "text-amber-600 dark:text-amber-400",
+  low: "text-orange-600 dark:text-orange-400",
+  critical: "text-rose-600 dark:text-rose-400",
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -877,6 +1006,7 @@ export function FailureIntelligence() {
   const [structuralIssues, setStructuralIssues] = useState<StructuralIssue[]>([]);
   const [topologyChanges, setTopologyChanges] = useState<TopologyChange[]>([]);
   const [failures, setFailures] = useState<FailureRecord[]>([]);
+  const [epistemicState, setEpistemicState] = useState<EpistemicState | null>(null);
 
   // UI state
   const [loading, setLoading] = useState(true);
@@ -895,6 +1025,7 @@ export function FailureIntelligence() {
         fetchSection<StructuralIssue[]>("structural"),
         fetchSection<TopologyChange[]>("topology"),
         fetchSection<FailureRecord[]>("failures"),
+        fetchSection<EpistemicState>("epistemic"),
       ]);
 
       if (results[0].status === "fulfilled") setStats(results[0].value);
@@ -904,6 +1035,7 @@ export function FailureIntelligence() {
       if (results[4].status === "fulfilled") setStructuralIssues(results[4].value);
       if (results[5].status === "fulfilled") setTopologyChanges(results[5].value);
       if (results[6].status === "fulfilled") setFailures(results[6].value);
+      if (results[7].status === "fulfilled") setEpistemicState(results[7].value);
 
       // Only show error if the primary stats call failed
       if (results[0].status === "rejected") {
@@ -1122,6 +1254,9 @@ export function FailureIntelligence() {
           </TabsTrigger>
           <TabsTrigger value="history" className="text-xs">
             History
+          </TabsTrigger>
+          <TabsTrigger value="epistemic" className="text-xs">
+            Epistemic
           </TabsTrigger>
         </TabsList>
 

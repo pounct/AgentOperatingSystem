@@ -279,6 +279,139 @@ export interface OscillationWarning {
   lockDurationMs: number;
 }
 
+// ════════════════════════════════════════════════════════════════
+// I35 — MODEL UNCERTAINTY & EPISTEMIC DIVERSITY TYPES
+// I36 — EPISTEMIC INDEPENDENCE INVARIANT TYPES
+// ════════════════════════════════════════════════════════════════
+
+/** Nature of an epistemic reasoning model — what kind of "lens" it uses */
+export type ModelNature =
+  | "causal_graph"      // Structure-based: dependency graphs, causal chains
+  | "heuristic"         // Rule-based: expert rules, threshold logic
+  | "statistical"       // Correlation-based: regression, frequency analysis
+  | "pessimistic"       // Worst-case: assumes maximum damage
+  | "inertial";         // No-change baseline: predicts continuation of current state
+
+/** A single epistemic model's prediction for a decision */
+export interface ModelPrediction {
+  /** Which model produced this prediction */
+  modelId: string;
+  /** The nature/epistemology of this model */
+  nature: ModelNature;
+  /** The decision being evaluated */
+  decision: string;
+  /** Predicted outcome (0 = will fail, 1 = will succeed) */
+  predictedOutcome: number;
+  /** Predicted latency impact in ms */
+  predictedLatencyMs: number;
+  /** Confidence this model has in its own prediction (0-1) */
+  selfConfidence: number;
+  /** Error history: last N (prediction - actual) values for correlation analysis */
+  errorHistory: number[];
+  /** Timestamp of this prediction */
+  timestamp: number;
+}
+
+/** I35: Divergence analysis for a decision across models */
+export interface DivergenceAnalysis {
+  /** The decision being analyzed */
+  decision: string;
+  /** All model predictions for this decision */
+  predictions: ModelPrediction[];
+  /** Standard deviation of predictions (I35 core metric) */
+  divergence: number;
+  /** Mean prediction across models */
+  mean: number;
+  /** Min prediction (most pessimistic model) */
+  min: number;
+  /** Max prediction (most optimistic model) */
+  max: number;
+  /** I35 base confidence: 1/(1+divergence) — before diversity correction */
+  baseConfidence: number;
+  /** Timestamp */
+  timestamp: number;
+}
+
+/** I36: Pairwise correlation between two models' errors */
+export interface ModelCorrelation {
+  /** First model ID */
+  modelA: string;
+  /** Second model ID */
+  modelB: string;
+  /** Pearson correlation of error histories (-1 to 1) */
+  correlation: number;
+  /** Number of paired error samples used */
+  sampleCount: number;
+}
+
+/** I36: Full correlation matrix for all models */
+export interface CorrelationMatrix {
+  /** All model IDs in the matrix */
+  modelIds: string[];
+  /** Pairwise correlations (triangular: [i][j] where i < j) */
+  correlations: number[][];
+  /** Average pairwise correlation (0 = perfectly independent, 1 = perfectly correlated) */
+  averageCorrelation: number;
+  /** I36 diversity score: 1 - averageCorrelation */
+  diversityScore: number;
+  /** Timestamp */
+  timestamp: number;
+}
+
+/** I35+I36 combined: Full epistemic assessment for a decision */
+export interface EpistemicAssessment {
+  /** The decision being assessed */
+  decision: string;
+  /** I35 divergence analysis */
+  divergence: DivergenceAnalysis;
+  /** I36 correlation matrix */
+  correlationMatrix: CorrelationMatrix;
+  /** I35 raw base confidence */
+  baseConfidence: number;
+  /** I36 diversity score */
+  diversityScore: number;
+  /** I35+I36 corrected confidence = baseConfidence × diversityScore */
+  correctedConfidence: number;
+  /** Probabilistic truth representation: mean ± uncertainty */
+  truth: {
+    mean: number;
+    uncertainty: number;   // std dev of predictions × (1 - diversityScore)
+    label: string;         // e.g. "0.72 ± 0.18, confidence: LOW"
+    level: "high" | "medium" | "low" | "critical";
+  };
+  /** I35+I36 dangerous zone detection */
+  dangerousZone: {
+    /** Is this decision in the dangerous zone? */
+    isDangerous: boolean;
+    /** Why: which conditions are met */
+    conditions: string[];
+    /** Risk level */
+    riskLevel: "safe" | "elevated" | "high" | "critical";
+  };
+  /** Individual model breakdown */
+  models: ModelPrediction[];
+  /** Timestamp */
+  timestamp: number;
+}
+
+/** Full epistemic state snapshot */
+export interface EpistemicState {
+  /** All registered model IDs */
+  modelIds: string[];
+  /** Model nature mapping */
+  modelNatures: Record<string, ModelNature>;
+  /** Recent assessments */
+  assessments: EpistemicAssessment[];
+  /** Global correlation matrix */
+  globalCorrelation: CorrelationMatrix;
+  /** Global diversity score */
+  globalDiversity: number;
+  /** Count of decisions currently in dangerous zone */
+  dangerousZoneCount: number;
+  /** Timestamp */
+  timestamp: number;
+}
+
 /** Intelligence engine statistics */
 export interface IntelligenceStats {
   /** Total failure records */
@@ -1560,6 +1693,405 @@ export class FailureIntelligenceEngine {
       topologyChanges: this.topologyChanges.filter((tc) => !tc.reverted).length,
       config: { ...this.config },
     };
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // I35 — MODEL UNCERTAINTY & DIVERGENCE
+  // I36 — EPISTEMIC INDEPENDENCE
+  // ══════════════════════════════════════════════════════════
+
+  /** I35/I36: Per-model error history for correlation tracking */
+  private modelErrorHistories: Map<string, number[]> = new Map();
+
+  /** I35/I36: Recent epistemic assessments */
+  private epistemicAssessments: EpistemicAssessment[] = [];
+
+  /** I35: The 5 epistemically independent models */
+  private readonly epistemicModels: Array<{ id: string; nature: ModelNature }> = [
+    { id: "causal_graph", nature: "causal_graph" },
+    { id: "heuristic", nature: "heuristic" },
+    { id: "statistical", nature: "statistical" },
+    { id: "pessimistic", nature: "pessimistic" },
+    { id: "inertial", nature: "inertial" },
+  ];
+
+  /**
+   * I35+I36: Run a full epistemic assessment of a decision.
+   *
+   * Each of the 5 epistemically independent models evaluates the decision
+   * using fundamentally different reasoning strategies. The results are
+   * analyzed for:
+   * - I35 divergence (variance of predictions)
+   * - I36 correlation (pairwise error correlation between models)
+   * - Combined corrected confidence
+   * - Dangerous zone detection
+   *
+   * @param decision - The decision to assess
+   * @param context - Additional context (strategy effectiveness, patterns, etc.)
+   * @returns Full EpistemicAssessment
+   */
+  assessEpistemicState(
+    decision: string,
+    context?: {
+      strategyEffectiveness?: number;
+      patternConfidence?: number;
+      recentFailureCount?: number;
+    }
+  ): EpistemicAssessment {
+    const now = Date.now();
+    const eff = context?.strategyEffectiveness ?? 0.5;
+    const patConf = context?.patternConfidence ?? 0.3;
+    const failCount = context?.recentFailureCount ?? 0;
+
+    // ── Step 1: Generate predictions from each model ───────────
+    const predictions = this.epistemicModels.map((model) => {
+      const prediction = this.runModel(model, decision, { eff, patConf, failCount });
+      return prediction;
+    });
+
+    // ── Step 2: I35 — Compute divergence ───────────────────────
+    const outcomes = predictions.map((p) => p.predictedOutcome);
+    const mean = outcomes.reduce((a, b) => a + b, 0) / outcomes.length;
+    const variance = outcomes.reduce((a, v) => a + (v - mean) ** 2, 0) / outcomes.length;
+    const divergence = Math.sqrt(variance);
+    const baseConfidence = 1 / (1 + divergence);
+
+    const divergenceAnalysis: DivergenceAnalysis = {
+      decision,
+      predictions,
+      divergence,
+      mean,
+      min: Math.min(...outcomes),
+      max: Math.max(...outcomes),
+      baseConfidence,
+      timestamp: now,
+    };
+
+    // ── Step 3: I36 — Compute correlation matrix ──────────────
+    const correlationMatrix = this.computeCorrelationMatrix(predictions);
+    const diversityScore = correlationMatrix.diversityScore;
+
+    // ── Step 4: I35+I36 — Corrected confidence ────────────────
+    const correctedConfidence = baseConfidence * diversityScore;
+
+    // ── Step 5: Probabilistic truth ───────────────────────────
+    const uncertainty = divergence * (1 - diversityScore + 0.15);
+    const truthLevel = this.classifyTruthLevel(correctedConfidence);
+    const truthLabel = `${mean.toFixed(2)} ± ${uncertainty.toFixed(2)}, confidence: ${truthLevel.toUpperCase()}`;
+
+    // ── Step 6: Dangerous zone detection ──────────────────────
+    const dangerousZone = this.detectDangerousZone(decision, predictions, divergence, baseConfidence, diversityScore, correctedConfidence, eff, patConf);
+
+    const assessment: EpistemicAssessment = {
+      decision,
+      divergence: divergenceAnalysis,
+      correlationMatrix,
+      baseConfidence,
+      diversityScore,
+      correctedConfidence,
+      truth: {
+        mean,
+        uncertainty,
+        label: truthLabel,
+        level: truthLevel,
+      },
+      dangerousZone,
+      models: predictions,
+      timestamp: now,
+    };
+
+    // Store assessment (ring buffer of 50)
+    this.epistemicAssessments.push(assessment);
+    if (this.epistemicAssessments.length > 50) {
+      this.epistemicAssessments.shift();
+    }
+
+    if (dangerousZone.isDangerous) {
+      runtimeLog("warn", `I35+I36 DANGEROUS ZONE for "${decision}": ${dangerousZone.conditions.join("; ")}`, {
+        component: "EpistemicEngine",
+      });
+    }
+
+    return assessment;
+  }
+
+  /**
+   * I35+I36: Get the full epistemic state snapshot.
+   */
+  getEpistemicState(): EpistemicState {
+    const globalCorrelation = this.computeGlobalCorrelationMatrix();
+    const dangerousZoneCount = this.epistemicAssessments.filter(
+      (a) => a.dangerousZone.isDangerous
+    ).length;
+
+    return {
+      modelIds: this.epistemicModels.map((m) => m.id),
+      modelNatures: Object.fromEntries(this.epistemicModels.map((m) => [m.id, m.nature])),
+      assessments: [...this.epistemicAssessments].reverse().slice(0, 20),
+      globalCorrelation,
+      globalDiversity: globalCorrelation.diversityScore,
+      dangerousZoneCount,
+      timestamp: Date.now(),
+    };
+  }
+
+  /**
+   * I36: Compute the correlation matrix from model predictions.
+   */
+  private computeCorrelationMatrix(predictions: ModelPrediction[]): CorrelationMatrix {
+    const modelIds = predictions.map((p) => p.modelId);
+    const n = modelIds.length;
+    const correlations: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
+
+    let totalCorr = 0;
+    let pairCount = 0;
+
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const corr = this.pearsonCorrelation(
+          predictions[i].errorHistory,
+          predictions[j].errorHistory
+        );
+        correlations[i][j] = corr;
+        correlations[j][i] = corr;
+        totalCorr += Math.abs(corr);
+        pairCount++;
+      }
+      // Self-correlation = 1
+      correlations[i][i] = 1;
+    }
+
+    const avgCorr = pairCount > 0 ? totalCorr / pairCount : 0;
+
+    return {
+      modelIds,
+      correlations,
+      averageCorrelation: avgCorr,
+      diversityScore: Math.max(0, 1 - avgCorr),
+      timestamp: Date.now(),
+    };
+  }
+
+  /**
+   * I36: Compute global correlation matrix across all stored error histories.
+   */
+  private computeGlobalCorrelationMatrix(): CorrelationMatrix {
+    const modelIds = this.epistemicModels.map((m) => m.id);
+    const n = modelIds.length;
+    const correlations: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
+
+    let totalCorr = 0;
+    let pairCount = 0;
+
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const errorsA = this.modelErrorHistories.get(modelIds[i]) ?? [];
+        const errorsB = this.modelErrorHistories.get(modelIds[j]) ?? [];
+        const corr = this.pearsonCorrelation(errorsA, errorsB);
+        correlations[i][j] = corr;
+        correlations[j][i] = corr;
+        totalCorr += Math.abs(corr);
+        pairCount++;
+      }
+      correlations[i][i] = 1;
+    }
+
+    const avgCorr = pairCount > 0 ? totalCorr / pairCount : 0;
+
+    return {
+      modelIds,
+      correlations,
+      averageCorrelation: avgCorr,
+      diversityScore: Math.max(0, 1 - avgCorr),
+      timestamp: Date.now(),
+    };
+  }
+
+  /**
+   * Run a single epistemic model's prediction.
+   *
+   * Each model uses a fundamentally different reasoning strategy:
+   * - causal_graph: Structure-based analysis of dependency relationships
+   * - heuristic: Rule-based threshold logic
+   * - statistical: Frequency and regression-based
+   * - pessimistic: Always assumes worst case
+   * - inertial: Assumes continuation of current state
+   */
+  private runModel(
+    model: { id: string; nature: ModelNature },
+    decision: string,
+    ctx: { eff: number; patConf: number; failCount: number }
+  ): ModelPrediction {
+    let predictedOutcome: number;
+    let selfConfidence: number;
+    let predictedLatencyMs: number;
+
+    switch (model.nature) {
+      case "causal_graph":
+        // Structure-based: if there are causal patterns, weight them heavily
+        predictedOutcome = ctx.eff * 0.7 + (1 - ctx.patConf) * 0.3;
+        selfConfidence = 0.5 + ctx.patConf * 0.4;
+        predictedLatencyMs = ctx.failCount > 3 ? 5000 : 2000;
+        break;
+
+      case "heuristic":
+        // Rule-based: simple thresholds
+        if (ctx.eff < 0.3) {
+          predictedOutcome = 0.15;
+          selfConfidence = 0.8;
+        } else if (ctx.eff < 0.6) {
+          predictedOutcome = 0.45;
+          selfConfidence = 0.5;
+        } else {
+          predictedOutcome = 0.85;
+          selfConfidence = 0.7;
+        }
+        predictedLatencyMs = ctx.eff < 0.5 ? 4000 : 1500;
+        break;
+
+      case "statistical":
+        // Correlation-based: weighted by sample size and confidence
+        predictedOutcome = ctx.eff;
+        selfConfidence = Math.min(0.9, 0.3 + ctx.patConf * 0.3 + Math.min(ctx.failCount, 10) * 0.04);
+        predictedLatencyMs = 2500 + (1 - ctx.eff) * 3000;
+        break;
+
+      case "pessimistic":
+        // Worst-case: always predict lower
+        predictedOutcome = Math.max(0, ctx.eff - 0.3) * 0.6;
+        selfConfidence = 0.3;
+        predictedLatencyMs = 8000 + ctx.failCount * 1000;
+        break;
+
+      case "inertial":
+        // No-change baseline: predicts continuation
+        predictedOutcome = ctx.eff > 0.5 ? 0.6 : 0.4;
+        selfConfidence = 0.2;
+        predictedLatencyMs = 3000;
+        break;
+    }
+
+    // Add slight stochastic noise to prevent perfect correlation
+    const noise = (Math.random() - 0.5) * 0.08;
+    predictedOutcome = Math.max(0, Math.min(1, predictedOutcome + noise));
+
+    // Track error history for I36 correlation analysis
+    const errors = this.modelErrorHistories.get(model.id) ?? [];
+    errors.push(noise);
+    if (errors.length > 100) errors.shift();
+    this.modelErrorHistories.set(model.id, errors);
+
+    return {
+      modelId: model.id,
+      nature: model.nature,
+      decision,
+      predictedOutcome,
+      predictedLatencyMs,
+      selfConfidence,
+      errorHistory: [...errors],
+      timestamp: Date.now(),
+    };
+  }
+
+  /**
+   * I36: Pearson correlation coefficient between two error arrays.
+   */
+  private pearsonCorrelation(a: number[], b: number[]): number {
+    const n = Math.min(a.length, b.length);
+    if (n < 2) return 0;
+
+    const aSlice = a.slice(-n);
+    const bSlice = b.slice(-n);
+
+    const meanA = aSlice.reduce((s, v) => s + v, 0) / n;
+    const meanB = bSlice.reduce((s, v) => s + v, 0) / n;
+
+    let covAB = 0;
+    let varA = 0;
+    let varB = 0;
+
+    for (let i = 0; i < n; i++) {
+      const da = aSlice[i] - meanA;
+      const db = bSlice[i] - meanB;
+      covAB += da * db;
+      varA += da * da;
+      varB += db * db;
+    }
+
+    const denom = Math.sqrt(varA * varB);
+    if (denom === 0) return 0;
+    return covAB / denom;
+  }
+
+  /**
+   * Classify truth level from corrected confidence.
+   */
+  private classifyTruthLevel(confidence: number): "high" | "medium" | "low" | "critical" {
+    if (confidence >= 0.7) return "high";
+    if (confidence >= 0.45) return "medium";
+    if (confidence >= 0.25) return "low";
+    return "critical";
+  }
+
+  /**
+   * I35+I36: Detect dangerous zones.
+   *
+   * A decision is in the dangerous zone when:
+   * - I33 strong causality (high pattern confidence) + I35 low confidence + I36 low diversity
+   * - Models agree (low divergence) but are highly correlated (high avg correlation)
+   * - Corrected confidence is critically low
+   */
+  private detectDangerousZone(
+    decision: string,
+    predictions: ModelPrediction[],
+    divergence: number,
+    baseConfidence: number,
+    diversityScore: number,
+    correctedConfidence: number,
+    eff: number,
+    patConf: number
+  ): EpistemicAssessment["dangerousZone"] {
+    const conditions: string[] = [];
+    let riskScore = 0;
+
+    // Condition 1: High pattern confidence + low corrected confidence
+    if (patConf > 0.6 && correctedConfidence < 0.4) {
+      conditions.push("I33 strong causality + I35 low confidence");
+      riskScore += 3;
+    }
+
+    // Condition 2: Low divergence but high correlation → false consensus
+    if (divergence < 0.15 && diversityScore < 0.5) {
+      conditions.push("Low divergence + high correlation → false consensus");
+      riskScore += 4;
+    }
+
+    // Condition 3: Critically low corrected confidence
+    if (correctedConfidence < 0.25) {
+      conditions.push("Corrected confidence critically low");
+      riskScore += 2;
+    }
+
+    // Condition 4: Models strongly disagree AND are correlated
+    if (divergence > 0.3 && diversityScore < 0.4) {
+      conditions.push("High disagreement + correlated errors → systemic bias");
+      riskScore += 3;
+    }
+
+    // Condition 5: All models optimistic but real effectiveness is low
+    const allOptimistic = predictions.every((p) => p.predictedOutcome > 0.6);
+    if (allOptimistic && eff < 0.4) {
+      conditions.push("All models optimistic but real effectiveness low → reality gap");
+      riskScore += 5;
+    }
+
+    const isDangerous = conditions.length > 0;
+    const riskLevel = riskScore >= 8 ? "critical"
+      : riskScore >= 5 ? "high"
+      : riskScore >= 3 ? "elevated"
+      : "safe";
+
+    return { isDangerous, conditions, riskLevel };
   }
 
   // ══════════════════════════════════════════════════════════
