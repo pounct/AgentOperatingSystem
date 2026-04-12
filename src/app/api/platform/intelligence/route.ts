@@ -122,7 +122,19 @@ function getSectionData(
     case "evaluate":
       return engine.evaluate();
     case "epistemic": {
-      return engine.getEpistemicState();
+      try {
+        const state = engine.getEpistemicState();
+        runtimeLog("info", `Epistemic state generated: ${JSON.stringify(state).length} bytes`, {
+          component: "IntelligenceAPI",
+        });
+        return state;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        runtimeLog("error", `getEpistemicState crashed: ${msg}`, {
+          component: "IntelligenceAPI",
+        });
+        throw err;
+      }
     }
     case "all": {
       return {

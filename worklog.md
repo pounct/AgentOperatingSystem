@@ -1604,3 +1604,33 @@ Stage Summary:
 - Confidence breakdown makes the formula visible
 - No epistemic types imported from engine (isolated, avoids coupling)
 
+
+---
+Task ID: I35-I36-audit-verify
+Agent: Main Orchestrator
+Task: Verify I35+I36 audit fixes and system state
+
+Work Log:
+- Read and audited src/lib/execution/failureIntelligence.ts — confirmed all 3 fixes implemented
+- Fix 1 (maxCorrelationPenalty): `effectiveDiversity = (1 - avgCorr) * (1 - maxCorr)` at line 1923 and 1986 ✅
+- Fix 2 (falseConsensus flag): `divergence < 0.1 && diversityScore < 0.3` at line 2158 ✅
+- Fix 3 (WorstPair): Full WorstPair type + computeCorrelationMatrix tracks worst pair + UI WorstPairAlert component ✅
+- Read and audited src/components/dashboard/FailureIntelligence/tabs/EpistemicTab.tsx — confirmed:
+  - WorstPairAlert component (lines 589-671) shows most correlated model pair ✅
+  - FALSE CONSENSUS pulsing badge with ring indicator (lines 415-425) ✅
+  - Confidence breakdown with v2 formula display (lines 320-390) ✅
+  - Effective Diversity primary card with formula label ✅
+  - Diversity gap indicator when maxCorr penalty is significant ✅
+- Read and audited src/app/api/platform/intelligence/route.ts — confirmed:
+  - section=epistemic returns EpistemicState with all I35+I36 fields ✅
+  - Added error handling with runtimeLog for debugging ✅
+- Verified API response: epistemic endpoint returns complete state (774 bytes) ✅
+- Lint: clean (zero errors/warnings) ✅
+- Dev server: verified working on v8.9.0 with 7/7 services healthy ✅
+
+Stage Summary:
+- All 3 audit fixes confirmed implemented and verified end-to-end
+- Engine: maxCorrelationPenalty + falseConsensus flag + worstPair tracking
+- UI: WorstPairAlert component + FALSE CONSENSUS badge + v2 formula display
+- API: section=epistemic returns complete EpistemicState
+- System ready for I37 (External Epistemic Injection) when authorized
