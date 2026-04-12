@@ -351,32 +351,6 @@ function correlationHeatColor(corr: number): string {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// EPISTEMIC CONSTANTS
-// ═══════════════════════════════════════════════════════════════════════════════
-
-const MODEL_DISPLAY: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
-  causal_graph: { label: "Causal", icon: <GitBranch className="h-3.5 w-3.5" />, color: "text-violet-500" },
-  heuristic: { label: "Heuristic", icon: <Zap className="h-3.5 w-3.5" />, color: "text-amber-500" },
-  statistical: { label: "Stats", icon: <Activity className="h-3.5 w-3.5" />, color: "text-sky-500" },
-  pessimistic: { label: "Pessimist", icon: <ShieldOff className="h-3.5 w-3.5" />, color: "text-rose-500" },
-  inertial: { label: "Inertial", icon: <Minus className="h-3.5 w-3.5" />, color: "text-slate-400" },
-};
-
-const RISK_COLORS: Record<string, string> = {
-  safe: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800",
-  elevated: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800",
-  high: "bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-800",
-  critical: "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800",
-};
-
-const TRUTH_COLORS: Record<string, string> = {
-  high: "text-emerald-600 dark:text-emerald-400",
-  medium: "text-amber-600 dark:text-amber-400",
-  low: "text-orange-600 dark:text-orange-400",
-  critical: "text-rose-600 dark:text-rose-400",
-};
-
-// ═══════════════════════════════════════════════════════════════════════════════
 // ANIMATION VARIANTS
 // ═══════════════════════════════════════════════════════════════════════════════
 
