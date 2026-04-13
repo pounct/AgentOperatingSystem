@@ -11,15 +11,14 @@ import { useTheme } from "next-themes";
 import { motion, AnimatePresence } from "framer-motion";
 
 // ─── Phoenix UI Scheduler: Dynamic Imports ──────────────────────
-// All sections are loaded via dynamic() — Turbopack compiles ON DEMAND.
-// This eliminates the 14,910-line monolithic upfront compilation.
+// All sections loaded via dynamic() — Turbopack compiles ON DEMAND.
+// Most dashboard components use NAMED exports (no `export default`).
+// We chain .then(mod => ({ default: mod.NamedExport })) to adapt them.
 //
 // Architecture:
-//   Page = Scheduler
-//   Components = Jobs
-//   dynamic() = Queue
+//   Page = Scheduler, Components = Jobs, dynamic() = Queue
 //   Admission Control = Backpressure gate (max 3 concurrent, 4000 lines max)
-//   Prefetch = requestIdleCallback optimization
+//   Prefetch = Idle optimization
 
 const LoadingFallback = () => (
   <div className="space-y-4 p-6">
@@ -37,93 +36,88 @@ const LoadingFallback = () => (
   </div>
 );
 
-// Dynamic section components — compiled on demand, not upfront
+// ─── Dynamic imports (named exports → wrapped as default) ──────
 const DynamicOverview = dynamic(
-  () => import("@/components/dashboard/Overview"),
+  () => import("@/components/dashboard/Overview").then((m) => ({ default: m.Overview })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicProviders = dynamic(
-  () => import("@/components/dashboard/Providers"),
+  () => import("@/components/dashboard/Providers").then((m) => ({ default: m.Providers })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicModels = dynamic(
-  () => import("@/components/dashboard/Models"),
+  () => import("@/components/dashboard/Models").then((m) => ({ default: m.Models })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicUsage = dynamic(
-  () => import("@/components/dashboard/Usage"),
+  () => import("@/components/dashboard/Usage").then((m) => ({ default: m.Usage })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicBudget = dynamic(
-  () => import("@/components/dashboard/Budget"),
+  () => import("@/components/dashboard/Budget").then((m) => ({ default: m.Budget })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicReliabilityBudget = dynamic(
-  () => import("@/components/dashboard/ReliabilityBudget"),
+  () => import("@/components/dashboard/ReliabilityBudget").then((m) => ({ default: m.ReliabilityBudget })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicAdaptiveRuntime = dynamic(
-  () => import("@/components/dashboard/AdaptiveRuntime"),
+  () => import("@/components/dashboard/AdaptiveRuntime").then((m) => ({ default: m.AdaptiveRuntime })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicNervousSystem = dynamic(
-  () => import("@/components/dashboard/NervousSystem"),
+  () => import("@/components/dashboard/NervousSystem").then((m) => ({ default: m.NervousSystem })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicCapabilityRegistry = dynamic(
-  () => import("@/components/dashboard/CapabilityRegistry"),
+  () => import("@/components/dashboard/CapabilityRegistry").then((m) => ({ default: m.CapabilityRegistryDashboard })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicExecutionPlanner = dynamic(
-  () => import("@/components/dashboard/ExecutionPlanner"),
+  () => import("@/components/dashboard/ExecutionPlanner").then((m) => ({ default: m.ExecutionPlannerDashboard })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicExecutionLayer = dynamic(
-  () => import("@/components/dashboard/ExecutionLayer"),
+  () => import("@/components/dashboard/ExecutionLayer").then((m) => ({ default: m.ExecutionLayerDashboard })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicRuntimeOS = dynamic(
-  () => import("@/components/dashboard/RuntimeOS"),
+  () => import("@/components/dashboard/RuntimeOS").then((m) => ({ default: m.RuntimeOSDashboard })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicAICloudKernel = dynamic(
-  () => import("@/components/dashboard/AICloudKernel"),
+  () => import("@/components/dashboard/AICloudKernel").then((m) => ({ default: m.AICloudKernel })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicApiPlayground = dynamic(
-  () => import("@/components/dashboard/ApiPlayground"),
+  () => import("@/components/dashboard/ApiPlayground").then((m) => ({ default: m.ApiPlayground })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicResilienceEngine = dynamic(
-  () => import("@/components/dashboard/ResilienceEngine"),
+  () => import("@/components/dashboard/ResilienceEngine").then((m) => ({ default: m.ResilienceEngine })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicAgentRuntime = dynamic(
-  () => import("@/components/dashboard/AgentRuntime"),
+  () => import("@/components/dashboard/AgentRuntime").then((m) => ({ default: m.AgentRuntime })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicPlatformView = dynamic(
-  () => import("@/components/dashboard/PlatformView"),
+  () => import("@/components/dashboard/PlatformView").then((m) => ({ default: m.PlatformView })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicRuntimeObservability = dynamic(
-  () => import("@/components/dashboard/RuntimeObservability"),
+  () => import("@/components/dashboard/RuntimeObservability").then((m) => ({ default: m.RuntimeObservability })),
   { ssr: false, loading: LoadingFallback }
 );
 const DynamicFailureIntelligence = dynamic(
-  () => import("@/components/dashboard/FailureIntelligence"),
+  () => import("@/components/dashboard/FailureIntelligence").then((m) => ({ default: m.FailureIntelligence })),
   { ssr: false, loading: LoadingFallback }
 );
+// UIScheduler uses export default — no .then() needed
 const DynamicUIScheduler = dynamic(
   () => import("@/components/dashboard/UIScheduler"),
   { ssr: false, loading: LoadingFallback }
 );
-
-
-// ─── Section Registry ──────────────────────────────────────────
-// Only the ACTIVE section's component code is sent to the browser.
-// Previously: ALL 20 components compiled upfront (~14,910 lines).
-// Now: Only 1 component compiled at a time (on-demand).
 
 // ─── Section Titles ─────────────────────────────────────────────
 
@@ -153,7 +147,6 @@ export default function Dashboard() {
   // Enable idle prefetch — loads low-priority sections during user idle
   useIdlePrefetch();
 
-  // mounted is derived from resolvedTheme (null on server, string on client)
   const mounted = resolvedTheme !== undefined;
 
   const toggleTheme = useCallback(() => {
@@ -171,7 +164,6 @@ export default function Dashboard() {
     }
   }, []);
 
-  // Render the active section with proper prop passing
   const renderSection = useCallback(() => {
     switch (activeSection) {
       case "overview":
@@ -265,17 +257,10 @@ export default function Dashboard() {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Header */}
-        <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur-xl supports-[backdrop-filter]:bg-background/60">
+        <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur-xl supports:[backdrop-filter]:bg-background/60">
           <div className="flex items-center justify-between px-4 lg:px-6 h-14">
-            {/* Left: Mobile menu + Title */}
             <div className="flex items-center gap-3">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="lg:hidden -ml-2"
-                onClick={handleMobileToggle}
-              >
+              <Button variant="ghost" size="icon" className="lg:hidden -ml-2" onClick={handleMobileToggle}>
                 <Menu className="h-5 w-5" />
               </Button>
               <div>
@@ -284,10 +269,7 @@ export default function Dashboard() {
                 </h1>
               </div>
             </div>
-
-            {/* Right: API Key + Theme */}
             <div className="flex items-center gap-2">
-              {/* API Key Selector */}
               <div className="hidden sm:flex items-center gap-2">
                 <Key className="h-3.5 w-3.5 text-muted-foreground" />
                 <select
@@ -302,14 +284,7 @@ export default function Dashboard() {
                   ))}
                 </select>
               </div>
-
-              {/* Theme Toggle */}
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleTheme}
-                className="h-9 w-9"
-              >
+              <Button variant="ghost" size="icon" onClick={toggleTheme} className="h-9 w-9">
                 {mounted && resolvedTheme === "dark" ? (
                   <Sun className="h-4 w-4" />
                 ) : (
@@ -320,7 +295,6 @@ export default function Dashboard() {
           </div>
         </header>
 
-        {/* Page Content — Only renders the ACTIVE section */}
         <main className="flex-1 p-4 lg:p-6 overflow-auto">
           <AnimatePresence mode="wait">
             <motion.div
@@ -336,7 +310,6 @@ export default function Dashboard() {
           </AnimatePresence>
         </main>
 
-        {/* Footer */}
         <footer className="border-t bg-background/50 backdrop-blur-sm">
           <div className="px-4 lg:px-6 py-3">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
@@ -351,11 +324,7 @@ export default function Dashboard() {
               </div>
               <div className="flex items-center gap-1">
                 <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>
-                  <a
-                    href="https://github.com/pounct/Phoenix"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
+                  <a href="https://github.com/pounct/Phoenix" target="_blank" rel="noopener noreferrer">
                     <Github className="h-3.5 w-3.5 mr-1" />
                     GitHub
                   </a>
