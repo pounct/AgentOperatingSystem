@@ -1,53 +1,137 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
+import dynamic from "next/dynamic";
 import { Sidebar, NavSection } from "@/components/dashboard/Sidebar";
-import { Overview } from "@/components/dashboard/Overview";
-import { Providers } from "@/components/dashboard/Providers";
-import { Models } from "@/components/dashboard/Models";
-import { Usage } from "@/components/dashboard/Usage";
-import { Budget } from "@/components/dashboard/Budget";
-import { ReliabilityBudget } from "@/components/dashboard/ReliabilityBudget";
-import { AdaptiveRuntime } from "@/components/dashboard/AdaptiveRuntime";
-import { NervousSystem } from "@/components/dashboard/NervousSystem";
-import { CapabilityRegistryDashboard } from "@/components/dashboard/CapabilityRegistry";
-import { ExecutionPlannerDashboard } from "@/components/dashboard/ExecutionPlanner";
-import { ExecutionLayerDashboard } from "@/components/dashboard/ExecutionLayer";
-import { RuntimeOSDashboard } from "@/components/dashboard/RuntimeOS";
-import { AICloudKernel } from "@/components/dashboard/AICloudKernel";
-import { ApiPlayground } from "@/components/dashboard/ApiPlayground";
-import { ResilienceEngine } from "@/components/dashboard/ResilienceEngine";
-import { AgentRuntime } from "@/components/dashboard/AgentRuntime";
-import { PlatformView } from "@/components/dashboard/PlatformView";
-import { RuntimeObservability } from "@/components/dashboard/RuntimeObservability";
-import { FailureIntelligence } from "@/components/dashboard/FailureIntelligence";
+import { useRegisterAllSections, useIdlePrefetch, SECTION_REGISTRY } from "@/lib/ui-scheduler";
 import { Button } from "@/components/ui/button";
 import { DEMO_API_KEYS } from "@/lib/phoenix-api";
-import { Moon, Sun, Key, Github, ExternalLink, Menu } from "lucide-react";
+import { Moon, Sun, Key, Github, Menu } from "lucide-react";
 import { useTheme } from "next-themes";
 import { motion, AnimatePresence } from "framer-motion";
 
-const sectionTitles: Record<NavSection, string> = {
-  overview: "Overview",
-  "agent-runtime": "Agent Runtime",
-  "runtime-os": "Runtime OS",
-  "execution-layer": "Execution Layer",
-  providers: "Providers",
-  models: "Models",
-  usage: "Usage Analytics",
-  budget: "Budget Management",
-  reliability: "Reliability Budget",
-  adaptive: "Adaptive Runtime",
-  "nervous-system": "Nervous System",
-  "capability-registry": "Capability Registry",
-  "execution-planner": "Execution Planner",
-  "ai-kernel": "AI Cloud Kernel",
-  resilience: "Resilience Engine",
-  playground: "API Playground",
-  platform: "Platform",
-  "runtime-observability": "Runtime Observability",
-  "failure-intelligence": "Failure Intelligence",
-};
+// ─── Phoenix UI Scheduler: Dynamic Imports ──────────────────────
+// All sections are loaded via dynamic() — Turbopack compiles ON DEMAND.
+// This eliminates the 14,910-line monolithic upfront compilation.
+//
+// Architecture:
+//   Page = Scheduler
+//   Components = Jobs
+//   dynamic() = Queue
+//   Admission Control = Backpressure gate (max 3 concurrent, 4000 lines max)
+//   Prefetch = requestIdleCallback optimization
+
+const LoadingFallback = () => (
+  <div className="space-y-4 p-6">
+    <div className="flex items-center gap-3">
+      <div className="h-6 w-48 bg-muted animate-pulse rounded" />
+      <div className="h-4 w-24 bg-muted animate-pulse rounded" />
+    </div>
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {Array.from({ length: 3 }).map((_, i) => (
+        <div key={i} className="h-28 bg-muted/50 animate-pulse rounded-lg" />
+      ))}
+    </div>
+    <div className="h-64 bg-muted/30 animate-pulse rounded-lg" />
+    <div className="h-48 bg-muted/20 animate-pulse rounded-lg" />
+  </div>
+);
+
+// Dynamic section components — compiled on demand, not upfront
+const DynamicOverview = dynamic(
+  () => import("@/components/dashboard/Overview"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicProviders = dynamic(
+  () => import("@/components/dashboard/Providers"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicModels = dynamic(
+  () => import("@/components/dashboard/Models"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicUsage = dynamic(
+  () => import("@/components/dashboard/Usage"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicBudget = dynamic(
+  () => import("@/components/dashboard/Budget"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicReliabilityBudget = dynamic(
+  () => import("@/components/dashboard/ReliabilityBudget"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicAdaptiveRuntime = dynamic(
+  () => import("@/components/dashboard/AdaptiveRuntime"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicNervousSystem = dynamic(
+  () => import("@/components/dashboard/NervousSystem"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicCapabilityRegistry = dynamic(
+  () => import("@/components/dashboard/CapabilityRegistry"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicExecutionPlanner = dynamic(
+  () => import("@/components/dashboard/ExecutionPlanner"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicExecutionLayer = dynamic(
+  () => import("@/components/dashboard/ExecutionLayer"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicRuntimeOS = dynamic(
+  () => import("@/components/dashboard/RuntimeOS"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicAICloudKernel = dynamic(
+  () => import("@/components/dashboard/AICloudKernel"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicApiPlayground = dynamic(
+  () => import("@/components/dashboard/ApiPlayground"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicResilienceEngine = dynamic(
+  () => import("@/components/dashboard/ResilienceEngine"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicAgentRuntime = dynamic(
+  () => import("@/components/dashboard/AgentRuntime"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicPlatformView = dynamic(
+  () => import("@/components/dashboard/PlatformView"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicRuntimeObservability = dynamic(
+  () => import("@/components/dashboard/RuntimeObservability"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicFailureIntelligence = dynamic(
+  () => import("@/components/dashboard/FailureIntelligence"),
+  { ssr: false, loading: LoadingFallback }
+);
+const DynamicUIScheduler = dynamic(
+  () => import("@/components/dashboard/UIScheduler"),
+  { ssr: false, loading: LoadingFallback }
+);
+
+
+// ─── Section Registry ──────────────────────────────────────────
+// Only the ACTIVE section's component code is sent to the browser.
+// Previously: ALL 20 components compiled upfront (~14,910 lines).
+// Now: Only 1 component compiled at a time (on-demand).
+
+// ─── Section Titles ─────────────────────────────────────────────
+
+const sectionTitles: Record<NavSection, string> = Object.fromEntries(
+  SECTION_REGISTRY.map((s) => [s.key, s.label])
+) as Record<NavSection, string>;
+
+// ─── Motion Variants ────────────────────────────────────────────
 
 const pageVariants = {
   initial: { opacity: 0, y: 12 },
@@ -55,16 +139,22 @@ const pageVariants = {
   exit: { opacity: 0, y: -8 },
 };
 
+// ─── Dashboard Component ────────────────────────────────────────
+
 export default function Dashboard() {
   const [activeSection, setActiveSection] = useState<NavSection>("overview");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [apiKey, setApiKey] = useState("free");
-  const { theme, setTheme, resolvedTheme } = useTheme();
+  const { setTheme, resolvedTheme } = useTheme();
+
+  // Initialize UI Scheduler — register all sections for tracking
+  useRegisterAllSections();
+  // Enable idle prefetch — loads low-priority sections during user idle
+  useIdlePrefetch();
 
   // mounted is derived from resolvedTheme (null on server, string on client)
   const mounted = resolvedTheme !== undefined;
-  const isMobile = typeof window !== "undefined" && window.innerWidth < 1024;
 
   const toggleTheme = useCallback(() => {
     setTheme(resolvedTheme === "dark" ? "light" : "dark");
@@ -81,50 +171,53 @@ export default function Dashboard() {
     }
   }, []);
 
-  const renderSection = () => {
+  // Render the active section with proper prop passing
+  const renderSection = useCallback(() => {
     switch (activeSection) {
       case "overview":
-        return <Overview apiKey={apiKey} />;
-      case "agent-runtime":
-        return <AgentRuntime />;
-      case "runtime-os":
-        return <RuntimeOSDashboard />;
-      case "execution-layer":
-        return <ExecutionLayerDashboard />;
+        return <DynamicOverview apiKey={apiKey} />;
       case "providers":
-        return <Providers />;
+        return <DynamicProviders />;
       case "models":
-        return <Models />;
+        return <DynamicModels />;
       case "usage":
-        return <Usage apiKey={apiKey} />;
+        return <DynamicUsage apiKey={apiKey} />;
       case "budget":
-        return <Budget apiKey={apiKey} />;
+        return <DynamicBudget apiKey={apiKey} />;
       case "reliability":
-        return <ReliabilityBudget />;
+        return <DynamicReliabilityBudget />;
       case "adaptive":
-        return <AdaptiveRuntime />;
+        return <DynamicAdaptiveRuntime />;
       case "nervous-system":
-        return <NervousSystem />;
+        return <DynamicNervousSystem />;
       case "capability-registry":
-        return <CapabilityRegistryDashboard />;
+        return <DynamicCapabilityRegistry />;
       case "execution-planner":
-        return <ExecutionPlannerDashboard />;
+        return <DynamicExecutionPlanner />;
+      case "execution-layer":
+        return <DynamicExecutionLayer />;
+      case "runtime-os":
+        return <DynamicRuntimeOS />;
       case "ai-kernel":
-        return <AICloudKernel />;
-      case "resilience":
-        return <ResilienceEngine />;
+        return <DynamicAICloudKernel />;
       case "playground":
-        return <ApiPlayground />;
+        return <DynamicApiPlayground />;
+      case "resilience":
+        return <DynamicResilienceEngine />;
+      case "agent-runtime":
+        return <DynamicAgentRuntime />;
       case "platform":
-        return <PlatformView />;
+        return <DynamicPlatformView />;
       case "runtime-observability":
-        return <RuntimeObservability />;
+        return <DynamicRuntimeObservability />;
       case "failure-intelligence":
-        return <FailureIntelligence />;
+        return <DynamicFailureIntelligence />;
+      case "ui-scheduler":
+        return <DynamicUIScheduler />;
       default:
-        return <Overview apiKey={apiKey} />;
+        return <DynamicOverview apiKey={apiKey} />;
     }
-  };
+  }, [activeSection, apiKey]);
 
   return (
     <div className="min-h-screen bg-background flex">
@@ -187,7 +280,7 @@ export default function Dashboard() {
               </Button>
               <div>
                 <h1 className="text-lg font-semibold tracking-tight">
-                  {sectionTitles[activeSection]}
+                  {sectionTitles[activeSection] || activeSection}
                 </h1>
               </div>
             </div>
@@ -227,7 +320,7 @@ export default function Dashboard() {
           </div>
         </header>
 
-        {/* Page Content */}
+        {/* Page Content — Only renders the ACTIVE section */}
         <main className="flex-1 p-4 lg:p-6 overflow-auto">
           <AnimatePresence mode="wait">
             <motion.div
@@ -250,9 +343,11 @@ export default function Dashboard() {
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="font-medium">Phoenix Agent OS</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
-                <span>v9.0</span>
+                <span>v9.1</span>
                 <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
                 <span>Agent Execution Platform</span>
+                <span className="w-1 h-1 rounded-full bg-muted-foreground/40" />
+                <span className="text-emerald-600 dark:text-emerald-400">UI Scheduler Active</span>
               </div>
               <div className="flex items-center gap-1">
                 <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>

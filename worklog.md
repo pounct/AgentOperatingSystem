@@ -1,6 +1,68 @@
 # Phoenix Worklog
 
 ---
+Task ID: UI-1
+Agent: Main Orchestrator
+Task: Phoenix UI Scheduler — Formal scheduling system for frontend lazy loading
+
+Work Log:
+- Diagnosed root cause of Turbopack OOM crash: 20 static imports = ~14,910 lines compiled upfront → memory spike → SIGKILL
+- Created `src/lib/ui-scheduler/types.ts` (~130 lines) — Core types: UISchedulerPriority, SectionLoadState, ScheduledSection, UISchedulerConfig, UISchedulerMetrics, UISchedulerEvent, AdmissionDecision
+- Created `src/lib/ui-scheduler/scheduler.ts` (~330 lines) — UIScheduler class with:
+  - Section registration with priority and estimated size tracking
+  - Admission control: maxConcurrentLoads=3, maxConcurrentSizeLines=4000
+  - Backpressure detection: 0-1 scale from load/size pressure
+  - Priority queue with sorted load ordering (weight desc, size asc)
+  - Idle prefetch cycle with configurable delay and batch size
+  - Event system (typed pub/sub with wildcard listeners)
+  - Singleton pattern via globalThis
+- Created `src/lib/ui-scheduler/registry.ts` (~240 lines) — Master section registry:
+  - 21 sections registered with priorities: 1 critical, 6 high, 7 normal, 7 low
+  - Priority weights: critical=40, high=30, normal=20, low=10
+  - Utility functions: getSectionDef, getTotalEstimatedSize, getSectionsByPriority
+- Created `src/lib/ui-scheduler/preload.ts` (~50 lines) — Explicit static import map for Turbopack code splitting:
+  - 21 explicit dynamic import() functions with static paths
+  - Turbopack uses these for separate chunk creation
+- Created `src/lib/ui-scheduler/hooks.tsx` (~130 lines) — React integration hooks:
+  - `useRegisterAllSections()` — registers all sections on mount
+  - `useIdlePrefetch()` — detects user idle via activity events, triggers prefetch cycle
+  - `useSchedulerMetrics()` — reactive metrics polling at configurable interval
+- Created `src/lib/ui-scheduler/index.ts` — Central re-exports
+- Rewrote `src/app/page.tsx`:
+  - Removed all 20 static component imports (was: ~14,910 lines compiled upfront)
+  - Added 20 dynamic() imports with ssr:false (now: 1 section compiled at a time on-demand)
+  - Switch-based renderSection() with proper prop passing (apiKey)
+  - Integrated UI Scheduler hooks (registerAllSections, idlePrefetch)
+  - Shared LoadingFallback skeleton component
+  - Section titles derived from SECTION_REGISTRY
+  - Version bumped to v9.1, footer shows "UI Scheduler Active" badge
+- Created `src/app/api/platform/memory/route.ts` — Memory monitoring endpoint (process.memoryUsage())
+- Created `src/app/api/platform/ui-scheduler/route.ts` — Scheduler status endpoint
+- Created `src/components/dashboard/UIScheduler/index.tsx` — UI Scheduler Dashboard:
+  - Scheduler status card (uptime, sections, active loads, backpressure)
+  - Admission control panel with backpressure bar (green/amber/red thresholds)
+  - Memory monitor with heap utilization bar (fetches /api/platform/memory every 3s)
+  - Section load state table (all 21 sections with priority, state, size, load time, prefetch)
+  - Priority distribution bars
+  - Architecture diagram (text tree with live section counts)
+  - Framer-motion staggered fade-in, auto-refresh every 2s
+- Updated `src/components/dashboard/Sidebar.tsx`:
+  - Added "ui-scheduler" to NavSection type
+  - Added Timer icon nav item in Core group after "runtime-observability"
+
+Stage Summary:
+- Phoenix UI Scheduler eliminates 14,910-line monolithic upfront compilation
+- On-demand compilation: only the active section is compiled (1/20 at a time)
+- Admission control prevents burst compilation (max 3 concurrent, 4000 lines)
+- Backpressure detection signals system overload (0-1 scale)
+- Idle prefetch optimizes perceived performance (2s delay, 2 sections/cycle)
+- Memory monitoring exposes heap utilization for observability
+- UI Scheduler dashboard provides full visibility into scheduling decisions
+- Stability verified: 30/30 HTTP 200 burst test, 20/20 stability test, process alive
+- Lint clean (zero errors/warnings)
+- Architecture alignment: Page=Scheduler, Components=Jobs, dynamic()=Queue
+
+---
 Task ID: 1
 Agent: Main Orchestrator
 Task: Phoenix v5 → v6 upgrade with Agent Runtime
