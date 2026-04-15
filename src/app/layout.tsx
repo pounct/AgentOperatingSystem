@@ -15,18 +15,21 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Phoenix LLM Gateway - Dashboard",
+  title: "Phoenix Agent OS",
   description:
-    "Intelligent AI model orchestration dashboard with free tier support. Manage providers, models, usage, and budget for your LLM applications.",
+    "Self-healing LLM Gateway + Agent Execution Platform. Intelligent provider routing, circuit breakers, adaptive policies, failure intelligence, and 22+ real-time monitoring views.",
   keywords: [
     "Phoenix",
-    "LLM",
-    "Gateway",
+    "Agent OS",
+    "LLM Gateway",
     "AI",
-    "Dashboard",
-    "OpenAI",
-    "Ollama",
-    "Model Orchestration",
+    "Agent Execution",
+    "Self-healing",
+    "Circuit Breaker",
+    "Provider Routing",
+    "Failure Intelligence",
+    "Signal Layer",
+    "Runtime Observability",
   ],
   authors: [{ name: "Phoenix Team" }],
   icons: {

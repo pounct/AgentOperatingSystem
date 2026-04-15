@@ -1796,3 +1796,26 @@ Stage Summary:
 - Covers: Quick Start, Features, Architecture, Project Structure, Tech Stack, Models, API Reference, Dashboard Sections, Core Subsystems, Signal Layer, Configuration, Development, Database
 - Provides practical examples (Signal Layer usage, adding dashboard sections)
 - Includes full API reference table for all 24 endpoints
+
+---
+Task ID: naming-fix
+Agent: Main Orchestrator
+Task: Fix project naming — "Phoenix Dashboard" → "Phoenix Agent OS"
+
+Work Log:
+- Analyzed all naming references across the project
+- Identified inconsistency: layout.tsx metadata said "Phoenix LLM Gateway - Dashboard" (under-selling)
+- Sidebar correctly uses "Phoenix — Agent Execution Platform"
+- Footer correctly uses "Phoenix Agent OS v9.1"
+- README.md correctly uses "Phoenix Agent OS"
+- Updated layout.tsx metadata:
+  - title: "Phoenix LLM Gateway - Dashboard" → "Phoenix Agent OS"
+  - description: Updated to cover full scope (self-healing gateway + agent execution + failure intelligence + 22+ views)
+  - keywords: Replaced "Dashboard, OpenAI, Ollama" with "Agent OS, Self-healing, Circuit Breaker, Failure Intelligence, Signal Layer"
+- Lint clean
+
+Stage Summary:
+- "Phoenix Dashboard" is NOT the correct naming — it reduces the project to just a UI tool
+- Correct naming: "Phoenix Agent OS — Self-healing LLM Gateway + Agent Execution Platform"
+- Browser title now matches the rest of the codebase
+- All naming is now consistent across layout, sidebar, footer, README
