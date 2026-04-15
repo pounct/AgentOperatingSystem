@@ -1770,3 +1770,29 @@ Stage Summary:
 - API: GET/POST /api/platform/signals for programmatic access
 - Console output uses structured prefixes instead of raw console.error
 - Fixed the original problem: `all_providers_dead` now emits as [SIGNAL:OP] not [SEMANTIC:CRITICAL]
+
+---
+Task ID: 2
+Agent: Main Orchestrator
+Task: Create comprehensive README.md documentation
+
+Work Log:
+- Analyzed complete project structure (22 dashboard components, 24 API routes, 15+ lib modules)
+- Reviewed tech stack (Next.js 16, TypeScript 5, Tailwind CSS 4, shadcn/ui, Prisma/SQLite, Bun)
+- Documented all features: Gateway Layer, Agent Platform, Execution Engine, Observability
+- Created architecture diagram showing 12-layer stack
+- Documented full project structure with file-by-file descriptions
+- Listed all 14 free LLM models with capabilities
+- Created complete API reference (Gateway, Agent, Platform — 24 endpoints)
+- Documented all 22 dashboard sections organized by category (Core, Intelligence, Operations)
+- Explained core subsystems: Circuit Breaker, Runtime Supervisor, Kernel
+- Documented Signal Layer with taxonomy, features, and usage examples
+- Listed all configuration constants and environment variables
+- Added development guide with commands, architecture principles, and "how to add a section"
+- Documented database schema (7 Prisma models)
+
+Stage Summary:
+- README.md created: 528 lines of comprehensive documentation
+- Covers: Quick Start, Features, Architecture, Project Structure, Tech Stack, Models, API Reference, Dashboard Sections, Core Subsystems, Signal Layer, Configuration, Development, Database
+- Provides practical examples (Signal Layer usage, adding dashboard sections)
+- Includes full API reference table for all 24 endpoints
