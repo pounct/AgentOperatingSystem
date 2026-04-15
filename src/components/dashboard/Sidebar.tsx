@@ -22,6 +22,7 @@ import {
   Boxes,
   Sparkles,
   Timer,
+  Radio,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -45,6 +46,7 @@ export type NavSection =
   | "platform"
   | "runtime-observability"
   | "failure-intelligence"
+  | "signal-stream"
   | "ui-scheduler";
 
 interface SidebarProps {
@@ -66,6 +68,7 @@ const navGroups: {
       { id: "agent-runtime", label: "Agent Runtime", icon: Bot },
       { id: "platform", label: "Platform", icon: Boxes },
       { id: "runtime-observability", label: "Observability", icon: Activity },
+      { id: "signal-stream", label: "Signal Stream", icon: Radio },
       { id: "ui-scheduler", label: "UI Scheduler", icon: Timer },
       { id: "providers", label: "Providers", icon: Server },
       { id: "models", label: "Models", icon: Cpu },

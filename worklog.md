@@ -1696,3 +1696,77 @@ Stage Summary:
 - UI: WorstPairAlert component + FALSE CONSENSUS badge + v2 formula display
 - API: section=epistemic returns complete EpistemicState
 - System ready for I37 (External Epistemic Injection) when authorized
+
+---
+Task ID: 1
+Agent: Main Orchestrator
+Task: Build Unified Signal Layer — TTL dedup, health correlation, progressive escalation
+
+Work Log:
+- Created `src/lib/signal-layer/types.ts` (~190 lines) — Core types:
+  - SignalSeverity: operational | warn | error | critical (with SEVERITY_RANK ordering)
+  - SignalCategory: semantic | health | policy | recovery | execution | infrastructure | external
+  - EscalationConfig with per-rule escalation rules and defaults
+  - DedupEntry tracking firstSeenAt, lastLoggedAt, occurrenceCount, currentSeverity, resolved
+  - SystemEvent as the core signal type (id, timestamp, category, source, rule, message, severity, baseSeverity, healthScore, suppressedCount, activeDurationMs, isResolution)
+  - SignalBusConfig with maxBufferSize(200), dedupTtlMs(60s), maxDedupEntries(100)
+  - Pre-configured escalation rules: all_providers_dead (2m→critical), single_provider_down (5m→warn), high_latency (3m→warn), recovery/loop_error (5m→error)
+
+- Created `src/lib/signal-layer/signal-bus.ts` (~310 lines) — SignalBus class:
+  - `emit(source, rule, message, options?)` — single entry point for all signals
+  - TTL-based deduplication: same signal re-logs after 60s cooldown (not fire-and-forget)
+  - Health score correlation: every signal tagged with [health:X] via setHealthScore()
+  - Progressive escalation: warnings auto-escalate based on active duration vs configured thresholds
+  - Resolution tracking: resolve() clears dedup entry and emits RESOLVED event
+  - Ring buffer: bounded event stream (max 200) for dashboard consumption
+  - Console output with severity-aware prefixes: [SIGNAL:OP], [SIGNAL:WARN], [SIGNAL:ERROR], [SIGNAL:CRITICAL]
+  - getSnapshot() returns SignalBusSnapshot (emitted, suppressed, active, topActiveSignals)
+  - getRecentEvents() with filtering by category, severity, since timestamp
+  - Singleton via getSignalBus() + convenience emitSignal()
+
+- Created `src/lib/signal-layer/health-validator.ts` (~175 lines) — Semantic validation:
+  - computeHealthScore(): 0-100 score from provider availability (60pts) + latency penalty (20pts) + circuit breaker state (20pts)
+  - validateHealthSemantic(): 6 semantic rules all emitting through Signal Bus:
+    - all_providers_dead → OPERATIONAL (expected outage, auto-escalates to CRITICAL after 2m)
+    - single_provider_down → OPERATIONAL
+    - no_providers_registered → WARN
+    - high_latency → OPERATIONAL
+    - circuits_open → WARN/OPERATIONAL
+    - Resolution events when providers recover or circuits close
+  - validateHealthAndGetScore() convenience function
+
+- Created `src/lib/signal-layer/index.ts` — Central re-exports
+
+- Created `src/app/api/platform/signals/route.ts` (~80 lines) — REST API:
+  - GET: returns snapshot + filtered events (limit, category, severity, since params)
+  - POST: action=clear (wipe buffer), action=resolve (mark signal resolved)
+
+- Created `src/components/dashboard/SignalStream.tsx` (~430 lines) — Dashboard:
+  - Header with live indicator (pulsing red dot when active signals exist)
+  - Stats row: Emitted, Suppressed, Active, Buffer counts
+  - Health Score Indicator (derived from active signal count)
+  - Severity filter buttons (ALL, OPERATIONAL, WARN, ERROR, CRITICAL)
+  - Top Active Signals card (shows severity, occurrence count, active duration)
+  - Event stream with expandable context, severity badges, timestamps, relative time
+  - Pause/Resume, Refresh, Clear controls
+  - Architecture note explaining TTL, Health Correlation, Escalation, Taxonomy
+  - Auto-refresh every 3s, auto-scroll, loading skeletons, error states
+
+- Updated `src/components/dashboard/Sidebar.tsx` — Added "signal-stream" nav item with Radio icon
+- Updated `src/app/page.tsx` — Added DynamicSignalStream import + switch case
+- Updated `src/lib/ui-scheduler/registry.ts` — Registered signal-stream section (normal priority, 380 lines)
+
+- Lint: clean (zero errors, zero warnings)
+- Dev server: verified (all routes 200, no compilation errors)
+
+Stage Summary:
+- Phoenix Signal Layer v1.0 = Unified observability infrastructure
+- All system events now flow through a single control point
+- Signal taxonomy: OPERATIONAL (expected) · WARN (anomaly) · ERROR (bug) · CRITICAL (escalated)
+- TTL dedup: 60s cooldown prevents spam, periodic re-logging maintains awareness
+- Health correlation: every signal tagged with system health score
+- Progressive escalation: all_providers_dead auto-escalates operational → critical after 2 minutes
+- Dashboard: real-time event stream with filtering, pause, resolution tracking
+- API: GET/POST /api/platform/signals for programmatic access
+- Console output uses structured prefixes instead of raw console.error
+- Fixed the original problem: `all_providers_dead` now emits as [SIGNAL:OP] not [SEMANTIC:CRITICAL]

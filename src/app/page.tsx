@@ -113,6 +113,10 @@ const DynamicFailureIntelligence = dynamic(
   () => import("@/components/dashboard/FailureIntelligence").then((m) => ({ default: m.FailureIntelligence })),
   { ssr: false, loading: LoadingFallback }
 );
+const DynamicSignalStream = dynamic(
+  () => import("@/components/dashboard/SignalStream").then((m) => ({ default: m.SignalStream })),
+  { ssr: false, loading: LoadingFallback }
+);
 // UIScheduler uses export default — no .then() needed
 const DynamicUIScheduler = dynamic(
   () => import("@/components/dashboard/UIScheduler"),
@@ -204,6 +208,8 @@ export default function Dashboard() {
         return <DynamicRuntimeObservability />;
       case "failure-intelligence":
         return <DynamicFailureIntelligence />;
+      case "signal-stream":
+        return <DynamicSignalStream />;
       case "ui-scheduler":
         return <DynamicUIScheduler />;
       default:

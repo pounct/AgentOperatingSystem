@@ -149,6 +149,14 @@ export const SECTION_REGISTRY: readonly SectionDefinition[] = [
     importPath: "@/components/dashboard/UIScheduler",
     ssr: false,
   },
+  {
+    key: "signal-stream",
+    label: "Signal Stream",
+    priority: "normal",
+    estimatedSizeLines: 380,
+    importPath: "@/components/dashboard/SignalStream",
+    ssr: false,
+  },
 
   // ─── Low (prefetched during idle) ───────────────────────────
   {
